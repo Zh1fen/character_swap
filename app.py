@@ -15,10 +15,11 @@ from core.characters import (
     character_sprite,
     draw_character,
 )
-from core.composite import render_swap
+from core.composite import render_swap, stack_roles
 from core.inpainting import inpaint_background
-from core.materials import place_material, render_material, role_files
-from core.vision import ROOT, Pose, estimate_pose, image_array, inspect_pose, segment
+from core.materials import load_material, place_material, role_files, warp_material
+from core.people import Person, find_people, inspect_people
+from core.vision import ROOT, image_array
 
 ASSETS = ROOT / "assets"
 QUEUE = {"concurrency_id": "vision", "concurrency_limit": 1}
@@ -38,7 +39,8 @@ CSS = """
 @dataclass(frozen=True)
 class Analysis:
     fingerprint: str
-    pose: Pose
+    people: tuple[Person, ...]
+    detected: int
     mask: np.ndarray
     background: np.ndarray | None = None
 
@@ -75,8 +77,8 @@ def _replace(photo, role, previous, device, mode=FOLLOW, repair_mode=QUALITY):
         rgb = image_array(photo)
         fingerprint = sha256(repr(rgb.shape).encode() + rgb.tobytes()).hexdigest()
         if previous is None or previous.fingerprint != fingerprint:
-            pose, visible = estimate_pose(rgb)
-            previous = Analysis(fingerprint, pose, segment(rgb, pose, visible, device))
+            people, detected = find_people(rgb, device)
+            previous = Analysis(fingerprint, people, detected, np.logical_or.reduce([p.mask for p in people]))
 
         def restore(src, removal):
             nonlocal previous
@@ -86,22 +88,28 @@ def _replace(photo, role, previous, device, mode=FOLLOW, repair_mode=QUALITY):
             return previous.background
 
         dimensions = (rgb.shape[1], rgb.shape[0])
-        keep_pose = mode == KEEP
-        if role.startswith("builtin:"):
-            name = role.removeprefix("builtin:")
-            if name not in BUILTINS:
+        follow_count = sum(mode == FOLLOW and person.pose is not None for person in previous.people)
+        builtin = role.startswith("builtin:")
+        if builtin:
+            role_name = role.removeprefix("builtin:")
+            if role_name not in BUILTINS:
                 raise ValueError("找不到这个内置角色。")
-            if keep_pose:
-                material = place_material(character_sprite(name), previous.mask, previous.pose)
-            else:
-                material = draw_character(previous.pose, dimensions, name)
+            artwork, art_pose = character_sprite(role_name), None
         else:
             path = next((item for item in role_files() if item.name == role), None)
             if path is None:
                 raise ValueError("角色文件已移动。请刷新素材列表。")
-            material = render_material(
-                path, previous.pose, dimensions, device, person=previous.mask if keep_pose else None,
-            )
+            artwork, art_pose = load_material(path, device, need_pose=follow_count > 0)
+
+        def render_layer(person):
+            if mode == KEEP or person.pose is None:
+                width_cap = 1.55 * (person.box[2] - person.box[0]) if len(previous.people) > 1 else None
+                return place_material(artwork, person.mask, person.pose, width_cap=width_cap)
+            if builtin:
+                return draw_character(person.pose, dimensions, role_name)
+            return warp_material(artwork, art_pose, person.pose, dimensions)
+
+        material = stack_roles((render_layer(person) for person in previous.people), rgb.shape[:2])
         margin = max(4, round(min(rgb.shape[:2]) * .009))
         result = render_swap(
             rgb, previous.mask, material, margin=margin, repair=restore if repair_mode == QUALITY else None,
@@ -109,10 +117,15 @@ def _replace(photo, role, previous, device, mode=FOLLOW, repair_mode=QUALITY):
     except (OSError, ValueError, RuntimeError) as error:
         raise gr.Error(str(error)) from error
     area = result.exposed.mean()
+    count = len(previous.people)
+    total = f"已完成替换 {count} 人"
+    if previous.detected != count:
+        total += f"（处理了 {previous.detected} 个检测框）"
+    fallback = f" · {count - follow_count} 人按素材姿态放置" if mode == FOLLOW and follow_count < count else ""
     return (
-        previous, result.repaired, result.direct, inspect_pose(rgb, previous.mask, previous.pose),
+        previous, result.repaired, result.direct, inspect_people(rgb, previous.people),
         np.uint8(result.exposed) * 255,
-        f"已完成替换 · {mode} · {repair_mode} · 修补区 {area:.2%}",
+        f"{total} · {mode}{fallback} · {repair_mode} · 修补区 {area:.2%}",
     )
 
 
@@ -125,13 +138,15 @@ def build_app(device: str = "auto") -> gr.Blocks:
         previous = gr.State()
         gr.HTML(
             '<header id="masthead"><h1>角色迁移</h1>'
-            '<p>换上另一个角色，保留原场景。</p></header>'
+            '<p>把照片里检测到的人换成所选角色。</p></header>'
         )
         with gr.Row():
             with gr.Column(scale=2):
                 photo = gr.Image(label="原始照片", type="pil", sources=["upload"], height=345, elem_id="source-photo")
                 gr.Examples(
-                    examples=[[str(ASSETS / name)] for name in ("beach-warrior.jpg", "river-tree.jpg")],
+                    examples=[
+                        [str(ASSETS / name)] for name in ("beach-warrior.jpg", "river-tree.jpg", "group-hike.jpg")
+                    ],
                     inputs=photo, cache_examples=False, label="真实照片示例",
                 )
             with gr.Column(scale=1):
@@ -142,8 +157,8 @@ def build_app(device: str = "auto") -> gr.Blocks:
                 with gr.Accordion("背景修补设置", open=False):
                     repair = gr.Radio([QUALITY, QUICK], value=QUALITY, label="修补方法")
                 refresh = gr.Button("刷新素材目录", size="sm")
-                run = gr.Button("替换人物", variant="primary")
-        status = gr.Markdown("支持轮廓清楚的单人全身照。")
+                run = gr.Button("替换所有人物", variant="primary")
+        status = gr.Markdown("支持单人照和多人照。")
         repaired = gr.Image(label="替换结果", interactive=False, height=435, elem_id="repaired-result", format="png")
         with gr.Accordion("查看直接覆盖、人物轮廓和修补区", open=False), gr.Row():
             direct = gr.Image(label="直接覆盖", interactive=False, height=250, elem_id="direct-result", format="png")

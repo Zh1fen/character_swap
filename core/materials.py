@@ -34,7 +34,7 @@ def _read_pose(sidecar: Path, width: int, height: int) -> Pose:
     return pose
 
 
-def _source(path: Path, device: str, *, need_pose: bool = True) -> tuple[np.ndarray, Pose | None]:
+def load_material(path: Path, device: str, *, need_pose: bool = True) -> tuple[np.ndarray, Pose | None]:
     with Image.open(path) as image:
         rgba = image_array(image, "RGBA", long_side=900)
     has_alpha = np.any(rgba[:, :, 3] < 255)
@@ -125,20 +125,24 @@ def warp_material(rgba: np.ndarray, original: Pose, target: Pose, size: tuple[in
     return np.uint8(np.rint(layer.clip(0, 1) * 255))
 
 
-def place_material(rgba: np.ndarray, person: np.ndarray, target: Pose) -> np.ndarray:
+def place_material(
+    rgba: np.ndarray, person: np.ndarray, target: Pose | None, *, width_cap: float | None = None,
+) -> np.ndarray:
     """对整张素材等比缩放，以原人物髋部和脚底为放置参考。"""
     height, width = person.shape
-    body_y, _ = np.nonzero(person)
+    body_y, body_x = np.nonzero(person)
     art_y, art_x = np.nonzero(rgba[:, :, 3] > 32)
     if not len(art_y) or not len(body_y):
         raise ValueError("角色素材或原人物没有可见像素。")
     top, bottom = np.percentile(body_y, (0.2, 99.8))
     foot_y = float(np.clip(bottom, 0, height - 1))
-    hip_x = float(np.clip(target.midpoint("hip")[0], 0, width - 1))
+    hip_x = target.midpoint("hip")[0] if target is not None else np.median(body_x)
+    hip_x = float(np.clip(hip_x, 0, width - 1))
     art_left, art_right = int(art_x.min()), int(art_x.max())
     art_top, art_bottom = int(art_y.min()), int(art_y.max())
     art_width, art_height = art_right - art_left + 1, art_bottom - art_top + 1
-    scale = float(min((bottom - top + 1) / art_height, width * .96 / art_width))
+    max_width = width * .96 if width_cap is None else min(width * .96, width_cap)
+    scale = float(min((bottom - top + 1) / art_height, max_width / art_width))
     center_x = float(np.clip(hip_x, art_width * scale / 2, width - art_width * scale / 2))
     dx = center_x - (art_left + art_right) * scale / 2
     dy = foot_y - art_bottom * scale
@@ -153,7 +157,7 @@ def place_material(rgba: np.ndarray, person: np.ndarray, target: Pose) -> np.nda
 def render_material(
     path: Path, target: Pose, size: tuple[int, int], device: str, *, person: np.ndarray | None = None,
 ) -> np.ndarray:
-    rgba, original = _source(path, device, need_pose=person is None)
+    rgba, original = load_material(path, device, need_pose=person is None)
     if person is not None:
         return place_material(rgba, person, target)
     return warp_material(rgba, original, target, size)

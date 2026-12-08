@@ -136,11 +136,13 @@ def segment(rgb: np.ndarray, pose: Pose, visible: np.ndarray, device: str) -> np
     return mask
 
 
-def inspect_pose(rgb: np.ndarray, mask: np.ndarray, pose: Pose) -> np.ndarray:
+def inspect_pose(rgb: np.ndarray, mask: np.ndarray, pose: Pose | None) -> np.ndarray:
     preview = rgb.copy()
     preview[mask] = np.uint8(preview[mask] * 0.65 + np.array([30, 198, 183]) * 0.35)
     contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     cv2.drawContours(preview, contours, -1, (60, 238, 203), 2)
+    if pose is None:
+        return preview
     for start, end in SKELETON:
         cv2.line(preview, tuple(pose.xy[start].astype(int)), tuple(pose.xy[end].astype(int)),
                  (245, 213, 92), 2, cv2.LINE_AA)

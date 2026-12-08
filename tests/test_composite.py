@@ -2,17 +2,35 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
 from core.characters import BUILTINS, character_preview, draw_character
-from core.composite import render_swap
+from core.composite import render_swap, stack_roles
 from core.materials import place_material, render_material
+from core.people import find_people
 from core.vision import JOINTS, Pose
 
 
 class CompositeTests(unittest.TestCase):
+    def test_combine_people_repairs_both_masks_and_layers_nearer_on_top(self):
+        photo = np.full((28, 28, 3), 100, np.uint8)
+        far = np.zeros((28, 28, 4), np.uint8)
+        near = np.zeros_like(far)
+        far[8:15, 8:13] = [205, 30, 0, 255]
+        near[12:18, 11:18] = [0, 60, 230, 255]
+        old = np.zeros((28, 28), dtype=bool)
+        old[7:15, 7:13] = True
+        old[12:19, 11:19] = True
+        role = stack_roles((far, near), old.shape)
+        np.testing.assert_array_equal(role[12, 11], [0, 60, 230, 255])
+        result = render_swap(photo, old, role, margin=0, repair=lambda rgb, mask: np.full_like(rgb, 150))
+        self.assertEqual(int(result.repaired[7, 7, 0]), 150)
+        self.assertEqual(int(result.repaired[18, 18, 0]), 150)
+        self.assertEqual(int(result.repaired[5, 5, 0]), 100)
+
     def test_only_exposed_original_pixels_change(self):
         photo = np.full((44, 44, 3), 100, np.uint8)
         photo[10:34, 10:34] = [245, 30, 20]
@@ -66,6 +84,15 @@ class MaterialTests(unittest.TestCase):
         self.assertLessEqual(abs(yy.max() - 119), 1)
         self.assertAlmostEqual((xx.max() - xx.min() + 1) / (yy.max() - yy.min() + 1), .8, delta=.02)
 
+    def test_static_mode_accepts_an_occluded_person_with_no_pose(self):
+        rgba = np.full((50, 35, 4), 255, np.uint8)
+        person = np.zeros((100, 100), dtype=bool)
+        person[35:75, 54:74] = True
+        layer = place_material(rgba, person, None)
+        yy, xx = np.nonzero(layer[:, :, 3] > 128)
+        self.assertLessEqual(abs(np.median(xx) - 63.5), 1)
+        self.assertLessEqual(abs(yy.max() - 74), 1)
+
     def test_transparent_custom_role_with_sidecar(self):
         coordinates = [
             (93, 39), (110, 67), (76, 67), (123, 83), (63, 83),
@@ -86,6 +113,27 @@ class MaterialTests(unittest.TestCase):
         self.assertEqual(result.shape, (200, 200, 4))
         self.assertGreater(np.count_nonzero(result[:, :, 3] > 220), 1000)
         self.assertEqual(result[0, 0, 3], 0)
+
+
+class PeopleTests(unittest.TestCase):
+    def test_separate_masks_keep_people_without_complete_keypoints(self):
+        image = np.zeros((70, 90, 3), np.uint8)
+        near = np.zeros((70, 90), bool)
+        far = np.zeros_like(near)
+        near[15:58, 12:34] = True
+        far[8:44, 56:72] = True
+        boxes = [(12, 15, 34, 58), (56, 8, 72, 44), (12, 15, 34, 58)]
+        with (
+            patch("core.people._boxes", return_value=boxes),
+            patch("core.people._mask_prompts", return_value=(near, far, near)),
+            patch("core.people._local_pose", return_value=None),
+        ):
+            people, count = find_people(image, "cpu")
+        self.assertEqual(count, 3)
+        self.assertEqual(len(people), 2)
+        self.assertTrue(all(person.pose is None for person in people))
+        np.testing.assert_array_equal(people[0].mask, far)
+        np.testing.assert_array_equal(people[1].mask, near)
 
 
 if __name__ == "__main__":
