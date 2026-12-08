@@ -11,18 +11,6 @@ from .vision import JOINTS, ROOT, Pose, estimate_pose, image_array, segment
 
 ROLES = ROOT / "roles"
 FORMATS = {".png", ".webp", ".jpg", ".jpeg"}
-BONES = (
-    ("hips", "neck", 0.44),
-    ("neck", "nose", 0.29),
-    *(
-        (f"{side}_{start}", f"{side}_{end}", width)
-        for side in ("left", "right")
-        for start, end, width in (
-            ("shoulder", "elbow", .18), ("elbow", "wrist", .15),
-            ("hip", "knee", .23), ("knee", "ankle", .17),
-        )
-    ),
-)
 
 
 def role_files() -> list[Path]:
@@ -66,63 +54,71 @@ def _source(path: Path, device: str) -> tuple[np.ndarray, Pose]:
     return rgba, pose
 
 
-def _points(pose: Pose):
-    return {**pose.xy, "hips": pose.midpoint("hip"), "neck": pose.midpoint("shoulder")}
+def _radial_basis(points: np.ndarray, controls: np.ndarray) -> np.ndarray:
+    squared = np.square(points[:, None, :] - controls[None, :, :]).sum(axis=2)
+    return squared * np.log(np.maximum(squared, 1e-10))
 
 
-def _basis(vector: np.ndarray) -> tuple[np.ndarray, float]:
-    length = max(float(np.linalg.norm(vector)), 1.0)
-    direction = vector / length
-    normal = np.array([-direction[1], direction[0]])
-    return np.stack((direction, normal), axis=1), length
-
-
-def _affine(source_a, source_b, target_a, target_b, width_scale):
-    source_basis, src_length = _basis(source_b - source_a)
-    target_basis, tgt_length = _basis(target_b - target_a)
-    if abs(np.linalg.det(source_basis)) < .01 or abs(np.linalg.det(target_basis)) < .01:
-        return None
-    transform = target_basis @ np.diag([tgt_length / src_length, width_scale]) @ source_basis.T
-    return np.column_stack((transform, target_a - transform @ source_a))
+def _displacement(points, controls, offsets):
+    """用薄板样条从有限的关节位移得到连续、平滑的逆变形。"""
+    affine = np.column_stack((np.ones(len(controls)), controls))
+    system = np.block([
+        [_radial_basis(controls, controls) + np.eye(len(controls)) * .003, affine],
+        [affine.T, np.zeros((3, 3))],
+    ])
+    weights = np.linalg.solve(system, np.vstack((offsets, np.zeros((3, 2)))))
+    return (
+        _radial_basis(points, controls) @ weights[:-3]
+        + np.column_stack((np.ones(len(points)), points)) @ weights[-3:]
+    )
 
 
 def warp_material(rgba: np.ndarray, original: Pose, target: Pose, size: tuple[int, int]) -> np.ndarray:
-    """在素材里按距骨骼的距离拆件，逐段变换后用预乘 Alpha 合成。"""
-    source, destination = _points(original), _points(target)
-    yy, xx = np.indices(rgba.shape[:2], dtype=np.float32)
-    best = np.full(xx.shape, np.inf, dtype=np.float32)
-    labels = np.zeros(xx.shape, dtype=np.uint8)
-    for index, (start, end, width) in enumerate(BONES):
-        a, b = source[start], source[end]
-        ab = b - a
-        fraction = np.clip(((xx - a[0]) * ab[0] + (yy - a[1]) * ab[1]) / max(float(ab @ ab), 1), 0, 1)
-        distance = np.hypot(xx - a[0] - fraction * ab[0], yy - a[1] - fraction * ab[1]) / width
-        update = distance < best
-        best[update], labels[update] = distance[update], index
+    """把单张角色贴图整体放到目标位置，再沿关节平滑调整姿态。"""
+    source_ankles = original.midpoint("ankle")
+    target_ankles = target.midpoint("ankle")
+    source_height = np.linalg.norm(original.xy["nose"] - source_ankles)
+    target_height = np.linalg.norm(target.xy["nose"] - target_ankles)
+    scale = float(target_height / max(source_height, 1))
+    source_center = np.array([original.midpoint("hip")[0], source_ankles[1]])
+    target_center = np.array([target.midpoint("hip")[0], target_ankles[1]])
+    origin = target_center - source_center * scale
+
+    source = np.array([original.xy[name] * scale + origin for name in JOINTS])
+    destination = np.array([target.xy[name] for name in JOINTS])
+    unit = max(target.torso, 12)
+    delta = (destination - source) * .55
+    distance = np.linalg.norm(delta, axis=1, keepdims=True)
+    delta *= np.minimum(1, .32 * unit / np.maximum(distance, 1e-6))
+
+    # 约束头部周围的点一起移动，突出眼睛和脸部等身份特征。
+    head_offsets = np.array([[-.15, 0], [.15, 0], [0, -.18], [0, .18]]) * unit
+    head_points = source[0] + head_offsets
+    positions = np.concatenate((source + delta, head_points + delta[0]))
+    offsets = -np.concatenate((delta, np.repeat(delta[:1], len(head_points), axis=0)))
+
+    # 在角色外用静止的锚点限制形变外推，避免把人物拖到画面其他区域。
+    low = np.minimum(positions.min(axis=0), origin) - unit * .7
+    high = np.maximum(positions.max(axis=0), origin + np.array(rgba.shape[1::-1]) * scale) + unit * .7
+    bounds = np.array([[x, y] for x in (low[0], high[0]) for y in (low[1], high[1])])
+    controls = (np.concatenate((positions, bounds)) - target_center) / unit
+    offsets = np.vstack((offsets, np.zeros((len(bounds), 2)))) / unit
+
+    width, height = size
+    yy, xx = np.mgrid[0:height:complex(0, max(16, height // 6)),
+                      0:width:complex(0, max(16, width // 6))]
+    grid = np.stack((xx * (width - 1) / width, yy * (height - 1) / height), axis=-1)
+    sampled = _displacement((grid.reshape(-1, 2) - target_center) / unit, controls, offsets)
+    shift = cv2.resize(sampled.reshape(grid.shape).astype(np.float32) * unit, size)
+    yy, xx = np.indices((height, width), dtype=np.float32)
+    map_x = np.float32((xx + shift[:, :, 0] - origin[0]) / max(scale, .01))
+    map_y = np.float32((yy + shift[:, :, 1] - origin[1]) / max(scale, .01))
 
     alpha = rgba[:, :, 3:4].astype(np.float32) / 255
     premultiplied = np.concatenate((rgba[:, :, :3].astype(np.float32) / 255 * alpha, alpha), axis=2)
-    target_layer = np.zeros((size[1], size[0], 4), dtype=np.float32)
-    overlap = max(2, round(original.torso * .05))
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (overlap * 2 + 1,) * 2)
-
-    def depth(index):
-        start, end, _ = BONES[index]
-        return (target.z.get(start, 0) + target.z.get(end, 0)) / 2
-
-    for index in sorted(range(len(BONES)), key=depth, reverse=True):
-        start, end, _ = BONES[index]
-        matrix = _affine(source[start], source[end], destination[start], destination[end],
-                         target.torso / max(original.torso, 1))
-        if matrix is None:
-            continue
-        mask = cv2.dilate(np.uint8(labels == index), kernel)
-        layer = cv2.warpAffine(premultiplied * mask[:, :, None], matrix, size)
-        target_layer = layer + target_layer * (1 - layer[:, :, 3:4])
-
-    alpha = target_layer[:, :, 3:4]
-    target_layer[:, :, :3] /= np.maximum(alpha, 1e-6)
-    return np.uint8(np.rint(target_layer.clip(0, 1) * 255))
+    layer = cv2.remap(premultiplied, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    layer[:, :, :3] /= np.maximum(layer[:, :, 3:4], 1e-6)
+    return np.uint8(np.rint(layer.clip(0, 1) * 255))
 
 
 def render_material(path: Path, target: Pose, size: tuple[int, int], device: str) -> np.ndarray:

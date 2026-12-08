@@ -108,7 +108,7 @@ def build_app(device: str = "auto") -> gr.Blocks:
                 )
             with gr.Column(scale=1):
                 default = f"builtin:{BUILTINS[0]}"
-                role = gr.Dropdown(_roles(), value=default, label="角色素材")
+                role = gr.Dropdown(_roles(), value=default, label="角色素材", interactive=True)
                 preview = gr.Image(value=_role_preview(default), label="角色预览", height=215, interactive=False)
                 refresh = gr.Button("刷新素材目录", size="sm")
                 run = gr.Button("替换人物", variant="primary")
@@ -127,8 +127,8 @@ def build_app(device: str = "auto") -> gr.Blocks:
             selected = current if current in {key for _, key in choices} else default
             return gr.update(choices=choices, value=selected), _role_preview(selected)
 
-        refresh.click(refresh_roles, role, [role, preview], api_name=False)
-        role.change(_role_preview, role, preview, api_name=False)
+        refresh.click(refresh_roles, role, [role, preview], api_name=False, queue=False)
+        role.change(_role_preview, role, preview, api_name=False, queue=False)
         run.click(
             lambda photo, role, cached: _replace(photo, role, cached, device),
             [photo, role, previous], [previous, repaired, direct, pose_overlay, exposed, status],
