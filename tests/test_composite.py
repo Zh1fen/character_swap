@@ -8,7 +8,7 @@ from PIL import Image
 
 from core.characters import BUILTINS, character_preview, draw_character
 from core.composite import render_swap
-from core.materials import render_material
+from core.materials import place_material, render_material
 from core.vision import JOINTS, Pose
 
 
@@ -35,11 +35,36 @@ class CompositeTests(unittest.TestCase):
         self.assertFalse(result.exposed.any())
         np.testing.assert_array_equal(result.repaired, result.direct)
 
+    def test_reference_background_is_only_used_inside_exposed_gap(self):
+        photo = np.full((20, 20, 3), 100, np.uint8)
+        old = np.zeros((20, 20), bool)
+        old[6:14, 6:14] = True
+        role = np.zeros((20, 20, 4), np.uint8)
+
+        def restore(image, removal):
+            np.testing.assert_array_equal(removal, old)
+            return np.full_like(image, 210)
+
+        result = render_swap(photo, old, role, margin=0, repair=restore)
+        np.testing.assert_array_equal(result.repaired[old], 210)
+        np.testing.assert_array_equal(result.repaired[~old], 100)
+
 
 class MaterialTests(unittest.TestCase):
     def test_builtin_previews_load(self):
         for role in BUILTINS:
             self.assertEqual(character_preview(role).size, (240, 258))
+
+    def test_static_mode_preserves_aspect_ratio_and_aligns_bottom(self):
+        rgba = np.zeros((60, 80, 4), np.uint8)
+        rgba[5:55, 20:60] = [80, 180, 220, 255]
+        person = np.zeros((160, 200), dtype=bool)
+        person[20:120, 70:145] = True
+        xy = {"left_hip": np.array([110, 70]), "right_hip": np.array([100, 70])}
+        layer = place_material(rgba, person, Pose(xy, {}))
+        yy, xx = np.nonzero(layer[:, :, 3] > 128)
+        self.assertLessEqual(abs(yy.max() - 119), 1)
+        self.assertAlmostEqual((xx.max() - xx.min() + 1) / (yy.max() - yy.min() + 1), .8, delta=.02)
 
     def test_transparent_custom_role_with_sidecar(self):
         coordinates = [

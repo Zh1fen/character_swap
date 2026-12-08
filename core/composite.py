@@ -1,5 +1,6 @@
 """计算替换角色后新暴露的区域，并合成背景及角色。"""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
@@ -13,7 +14,10 @@ class Composite:
     exposed: np.ndarray
 
 
-def render_swap(rgb: np.ndarray, person: np.ndarray, role: np.ndarray, margin: int = 3) -> Composite:
+def render_swap(
+    rgb: np.ndarray, person: np.ndarray, role: np.ndarray, margin: int = 3,
+    *, repair: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
+) -> Composite:
     if person.shape != rgb.shape[:2] or role.shape != (*rgb.shape[:2], 4):
         raise ValueError("人物掩码和角色图层须与原图尺寸一致。")
     alpha = role[:, :, 3:4].astype(np.float32) / 255
@@ -26,7 +30,7 @@ def render_swap(rgb: np.ndarray, person: np.ndarray, role: np.ndarray, margin: i
     result = direct.copy()
     if exposed.any():
         # 只回写最终画面中可见的缺口，可见背景像素保持原样。
-        background = cv2.inpaint(rgb, removal, 4, cv2.INPAINT_TELEA)
+        background = repair(rgb, removal) if repair else cv2.inpaint(rgb, removal, 4, cv2.INPAINT_TELEA)
         result[exposed] = np.rint(
             foreground[exposed] + background[exposed] * (1 - alpha[exposed])
         ).astype(np.uint8)

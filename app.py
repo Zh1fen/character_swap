@@ -1,7 +1,7 @@
 """角色迁移工作台。"""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 
 import gradio as gr
@@ -9,13 +9,23 @@ import numpy as np
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from core.characters import BUILTINS, character_preview, draw_character
+from core.characters import (
+    BUILTINS,
+    character_preview,
+    character_sprite,
+    draw_character,
+)
 from core.composite import render_swap
-from core.materials import render_material, role_files
+from core.inpainting import inpaint_background
+from core.materials import place_material, render_material, role_files
 from core.vision import ROOT, Pose, estimate_pose, image_array, inspect_pose, segment
 
 ASSETS = ROOT / "assets"
 QUEUE = {"concurrency_id": "vision", "concurrency_limit": 1}
+FOLLOW = "跟随原图姿态"
+KEEP = "保留素材姿态"
+QUALITY = "LaMa"
+QUICK = "快速 Telea"
 CSS = """
 .gradio-container { max-width: 1240px !important; margin-inline: auto; }
 #masthead { border-bottom: 1px solid var(--border-color-primary); padding: 14px 4px 20px; }
@@ -30,6 +40,7 @@ class Analysis:
     fingerprint: str
     pose: Pose
     mask: np.ndarray
+    background: np.ndarray | None = None
 
 
 async def _only_local_scripts(request, call_next):
@@ -55,7 +66,7 @@ def _role_preview(role: str):
     return str(path) if path else None
 
 
-def _replace(photo, role, previous, device):
+def _replace(photo, role, previous, device, mode=FOLLOW, repair_mode=QUALITY):
     if photo is None:
         raise gr.Error("请先上传照片或选择一张真实示例。")
     if not role:
@@ -66,25 +77,42 @@ def _replace(photo, role, previous, device):
         if previous is None or previous.fingerprint != fingerprint:
             pose, visible = estimate_pose(rgb)
             previous = Analysis(fingerprint, pose, segment(rgb, pose, visible, device))
+
+        def restore(src, removal):
+            nonlocal previous
+            # 同一张照片换角色或切换姿态时，背景掩码和补齐结果可直接复用。
+            if previous.background is None:
+                previous = replace(previous, background=inpaint_background(src, removal, device))
+            return previous.background
+
         dimensions = (rgb.shape[1], rgb.shape[0])
+        keep_pose = mode == KEEP
         if role.startswith("builtin:"):
             name = role.removeprefix("builtin:")
             if name not in BUILTINS:
                 raise ValueError("找不到这个内置角色。")
-            material = draw_character(previous.pose, dimensions, name)
+            if keep_pose:
+                material = place_material(character_sprite(name), previous.mask, previous.pose)
+            else:
+                material = draw_character(previous.pose, dimensions, name)
         else:
             path = next((item for item in role_files() if item.name == role), None)
             if path is None:
                 raise ValueError("角色文件已移动。请刷新素材列表。")
-            material = render_material(path, previous.pose, dimensions, device)
-        result = render_swap(rgb, previous.mask, material)
+            material = render_material(
+                path, previous.pose, dimensions, device, person=previous.mask if keep_pose else None,
+            )
+        margin = max(4, round(min(rgb.shape[:2]) * .009))
+        result = render_swap(
+            rgb, previous.mask, material, margin=margin, repair=restore if repair_mode == QUALITY else None,
+        )
     except (OSError, ValueError, RuntimeError) as error:
         raise gr.Error(str(error)) from error
     area = result.exposed.mean()
     return (
         previous, result.repaired, result.direct, inspect_pose(rgb, previous.mask, previous.pose),
         np.uint8(result.exposed) * 255,
-        f"已完成替换 · 需补的区域占画面 {area:.2%}。",
+        f"已完成替换 · {mode} · {repair_mode} · 修补区 {area:.2%}",
     )
 
 
@@ -97,7 +125,7 @@ def build_app(device: str = "auto") -> gr.Blocks:
         previous = gr.State()
         gr.HTML(
             '<header id="masthead"><h1>角色迁移</h1>'
-            '<p>让另一个角色站进照片，跟随原人物的姿态。</p></header>'
+            '<p>换上另一个角色，保留原场景。</p></header>'
         )
         with gr.Row():
             with gr.Column(scale=2):
@@ -110,15 +138,17 @@ def build_app(device: str = "auto") -> gr.Blocks:
                 default = f"builtin:{BUILTINS[0]}"
                 role = gr.Dropdown(_roles(), value=default, label="角色素材", interactive=True)
                 preview = gr.Image(value=_role_preview(default), label="角色预览", height=215, interactive=False)
+                mode = gr.Radio([FOLLOW, KEEP], value=FOLLOW, label="姿态")
+                with gr.Accordion("背景修补设置", open=False):
+                    repair = gr.Radio([QUALITY, QUICK], value=QUALITY, label="修补方法")
                 refresh = gr.Button("刷新素材目录", size="sm")
                 run = gr.Button("替换人物", variant="primary")
         status = gr.Markdown("支持轮廓清楚的单人全身照。")
-        with gr.Row():
-            direct = gr.Image(label="直接覆盖", interactive=False, height=340, elem_id="direct-result", format="png")
-            repaired = gr.Image(label="修补背景后", interactive=False, height=340, elem_id="repaired-result", format="png")
-        with gr.Accordion("查看人物轮廓和修补区", open=False), gr.Row():
-            pose_overlay = gr.Image(label="SAM 人物轮廓与人体关节", interactive=False)
-            exposed = gr.Image(label="替换后露出的区域", interactive=False, format="png")
+        repaired = gr.Image(label="替换结果", interactive=False, height=435, elem_id="repaired-result", format="png")
+        with gr.Accordion("查看直接覆盖、人物轮廓和修补区", open=False), gr.Row():
+            direct = gr.Image(label="直接覆盖", interactive=False, height=250, elem_id="direct-result", format="png")
+            pose_overlay = gr.Image(label="SAM 人物轮廓与人体关节", interactive=False, height=250)
+            exposed = gr.Image(label="替换后露出的区域", interactive=False, height=250, format="png")
         with gr.Accordion("示例照片来源", open=False):
             gr.Markdown((ASSETS / "README.md").read_text(encoding="utf-8"))
 
@@ -133,9 +163,13 @@ def build_app(device: str = "auto") -> gr.Blocks:
             queue=False, show_api=False, show_progress="hidden",
         )
         role.change(_role_preview, role, preview, api_name="preview_role", queue=False, show_api=False)
+
+        def replace_photo(photo, role, cached, mode=FOLLOW, repair=QUALITY):
+            return _replace(photo, role, cached, device, mode, repair)
+
         run.click(
-            lambda photo, role, cached: _replace(photo, role, cached, device),
-            [photo, role, previous], [previous, repaired, direct, pose_overlay, exposed, status],
+            replace_photo, [photo, role, previous, mode, repair],
+            [previous, repaired, direct, pose_overlay, exposed, status],
             api_name="replace", **QUEUE,
         )
     return demo

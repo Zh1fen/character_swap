@@ -34,9 +34,12 @@ def _read_pose(sidecar: Path, width: int, height: int) -> Pose:
     return pose
 
 
-def _source(path: Path, device: str) -> tuple[np.ndarray, Pose]:
+def _source(path: Path, device: str, *, need_pose: bool = True) -> tuple[np.ndarray, Pose | None]:
     with Image.open(path) as image:
         rgba = image_array(image, "RGBA", long_side=900)
+    has_alpha = np.any(rgba[:, :, 3] < 255)
+    if has_alpha and not need_pose:
+        return rgba, None
     height, width = rgba.shape[:2]
     rgb = np.array(Image.alpha_composite(Image.new("RGBA", (width, height), "#e8e8e8"), Image.fromarray(rgba)))[:, :, :3]
     rgb = np.ascontiguousarray(rgb)
@@ -49,8 +52,9 @@ def _source(path: Path, device: str) -> tuple[np.ndarray, Pose]:
             pose, visible = estimate_pose(rgb)
         except ValueError as error:
             raise ValueError(f"识别不到素材 {path.name} 的完整骨架。请按 roles/README.md 添加同名 JSON。") from error
-    if np.all(rgba[:, :, 3] == 255):
-        rgba[:, :, 3] = np.uint8(segment(rgb, pose, visible, device)) * 255
+    if not has_alpha:
+        mask = np.uint8(segment(rgb, pose, visible, device)) * 255
+        rgba[:, :, 3] = cv2.GaussianBlur(cv2.erode(mask, np.ones((3, 3), np.uint8)), (3, 3), .65)
     return rgba, pose
 
 
@@ -121,6 +125,35 @@ def warp_material(rgba: np.ndarray, original: Pose, target: Pose, size: tuple[in
     return np.uint8(np.rint(layer.clip(0, 1) * 255))
 
 
-def render_material(path: Path, target: Pose, size: tuple[int, int], device: str) -> np.ndarray:
-    rgba, original = _source(path, device)
+def place_material(rgba: np.ndarray, person: np.ndarray, target: Pose) -> np.ndarray:
+    """对整张素材等比缩放，以原人物髋部和脚底为放置参考。"""
+    height, width = person.shape
+    body_y, _ = np.nonzero(person)
+    art_y, art_x = np.nonzero(rgba[:, :, 3] > 32)
+    if not len(art_y) or not len(body_y):
+        raise ValueError("角色素材或原人物没有可见像素。")
+    top, bottom = np.percentile(body_y, (0.2, 99.8))
+    foot_y = float(np.clip(bottom, 0, height - 1))
+    hip_x = float(np.clip(target.midpoint("hip")[0], 0, width - 1))
+    art_left, art_right = int(art_x.min()), int(art_x.max())
+    art_top, art_bottom = int(art_y.min()), int(art_y.max())
+    art_width, art_height = art_right - art_left + 1, art_bottom - art_top + 1
+    scale = float(min((bottom - top + 1) / art_height, width * .96 / art_width))
+    center_x = float(np.clip(hip_x, art_width * scale / 2, width - art_width * scale / 2))
+    dx = center_x - (art_left + art_right) * scale / 2
+    dy = foot_y - art_bottom * scale
+    matrix = np.array([[scale, 0, dx], [0, scale, dy]], dtype=np.float32)
+    alpha = rgba[:, :, 3:4].astype(np.float32) / 255
+    premultiplied = np.concatenate((rgba[:, :, :3] / 255 * alpha, alpha), axis=2).astype(np.float32)
+    layer = cv2.warpAffine(premultiplied, matrix, (width, height))
+    layer[:, :, :3] /= np.maximum(layer[:, :, 3:4], 1e-6)
+    return np.uint8(np.rint(layer.clip(0, 1) * 255))
+
+
+def render_material(
+    path: Path, target: Pose, size: tuple[int, int], device: str, *, person: np.ndarray | None = None,
+) -> np.ndarray:
+    rgba, original = _source(path, device, need_pose=person is None)
+    if person is not None:
+        return place_material(rgba, person, target)
     return warp_material(rgba, original, target, size)

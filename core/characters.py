@@ -87,7 +87,7 @@ def draw_character(pose: Pose, size: tuple[int, int], title: str) -> np.ndarray:
     return np.array(canvas.resize(size, Image.Resampling.LANCZOS))
 
 
-def character_preview(title: str) -> Image.Image:
+def character_sprite(title: str) -> np.ndarray:
     groups = {
         "nose": (120, 47), "left_shoulder": (147, 85), "right_shoulder": (93, 85),
         "left_elbow": (175, 110), "right_elbow": (65, 110),
@@ -97,6 +97,11 @@ def character_preview(title: str) -> Image.Image:
         "left_ankle": (158, 231), "right_ankle": (82, 231),
     }
     pose = Pose({name: np.array(point) for name, point in groups.items()}, dict.fromkeys(groups, 0.0))
-    background = Image.new("RGBA", (240, 258), "#e6eee9")
-    background.alpha_composite(Image.fromarray(draw_character(pose, background.size, title)))
+    return draw_character(pose, (240, 258), title)
+
+
+def character_preview(title: str) -> Image.Image:
+    sprite = Image.fromarray(character_sprite(title))
+    background = Image.new("RGBA", sprite.size, "#e6eee9")
+    background.alpha_composite(sprite)
     return background.convert("RGB")
