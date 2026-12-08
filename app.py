@@ -127,8 +127,12 @@ def build_app(device: str = "auto") -> gr.Blocks:
             selected = current if current in {key for _, key in choices} else default
             return gr.update(choices=choices, value=selected), _role_preview(selected)
 
-        refresh.click(refresh_roles, role, [role, preview], api_name=False, queue=False)
-        role.change(_role_preview, role, preview, api_name=False, queue=False)
+        demo.load(refresh_roles, role, [role, preview], api_name=False, show_progress="hidden")
+        refresh.click(
+            refresh_roles, role, [role, preview], api_name="refresh_roles",
+            queue=False, show_api=False, show_progress="hidden",
+        )
+        role.change(_role_preview, role, preview, api_name="preview_role", queue=False, show_api=False)
         run.click(
             lambda photo, role, cached: _replace(photo, role, cached, device),
             [photo, role, previous], [previous, repaired, direct, pose_overlay, exposed, status],
