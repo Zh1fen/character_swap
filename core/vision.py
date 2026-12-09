@@ -28,7 +28,7 @@ JOINTS = {
     "left_ankle": 27, "right_ankle": 28,
 }
 EXTREMITIES = {"left_palm": (17, 19), "right_palm": (18, 20),
-               "left_toe": (31,), "right_toe": (32,)}
+               "left_heel": (29,), "right_heel": (30,), "left_toe": (31,), "right_toe": (32,)}
 SKELETON = (
     ("left_shoulder", "right_shoulder"), ("left_hip", "right_hip"),
     *(

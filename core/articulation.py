@@ -254,12 +254,19 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                 direction = target.xy.get(f"{side}_palm", end + joints[-1] - joints[-2]) - end
             else:
                 toe = target.xy.get(f"{side}_toe")
-                direction = toe - end if toe is not None else np.array([-.17 if side == "right" else .17, .12])
-                length = float(np.linalg.norm(direction))
+                heel = target.xy.get(f"{side}_heel", end)
+                default = np.array([-.17 if side == "right" else .17, .12]) * target.torso
+                direction = toe - heel if toe is not None else default
+                length = float(np.linalg.norm(toe - end)) if toe is not None else 0
                 if toe is not None and .04 * target.torso <= length <= .45 * target.torso:
                     length_scale = float(np.clip(length / max(np.linalg.norm(tip - start), 1), scale * .65, scale * 1.45))
+                    if abs(direction[1]) > abs(direction[0]) * 1.2:
+                        # 脚尖朝镜头时二维连线可能近乎竖直。展宽脚掌，同时略下移保证仍贴近接触点。
+                        lateral = direction[0] if abs(direction[0]) > .025 * target.torso else default[0]
+                        direction = np.array([lateral, np.clip(direction[1], -abs(lateral), abs(lateral))])
+                        end = end + [0, np.clip((toe[1] - end[1]) * .35, 0, .045 * target.torso)]
                 else:
-                    direction = np.array([-.17 if side == "right" else .17, .12]) * target.torso
+                    direction = default
             if np.linalg.norm(direction) < target.torso * .035:
                 direction = joints[-1] - joints[-2] if chain == ARMS else down
             _over(canvas, _affine(sprite, start, tip, end, end + direction, scale, size,
