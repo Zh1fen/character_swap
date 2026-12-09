@@ -34,8 +34,9 @@ python app.py
 ## 如何处理
 
 1. [Faster R-CNN MobileNetV3 FPN](https://docs.pytorch.org/vision/0.22/models/generated/torchvision.models.detection.fasterrcnn_mobilenet_v3_large_fpn.html) 找出照片里的候选人物。SAM 2.1 或 SAM 3 Tracker 为每个框生成独立掩码，并在整张照片上复用图像特征。高度重叠的局部掩码会合并。
-2. [MediaPipe Pose](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) 为每个人找关节。「跟随原图姿态」沿骨架摆放内置角色，自定义素材拆成头身、四条肢体的纹理和独立手脚。肩、肘、腕、髋、膝、踝分别控制部件的位置和方向，手掌和脚尖关键点控制末端方向。用关节深度估计肢体遮挡，肩膀和关节处做羽化。「保留素材姿态」按原人物的位置和可见高度等比放置。关节不足的人也会按素材姿态放置。
-3. 按人物在画面中的底边高度估算前后顺序。合并所有原人物掩码后，用 [LaMa](https://github.com/advimman/lama) 一次补全背景，只回写换完角色后仍露出的区域。同一张照片换角色时复用补好的背景。设置里可切回 OpenCV Telea 做对照。
+2. [RTMW-L WholeBody](https://github.com/open-mmlab/mmpose/blob/main/configs/wholebody_2d_keypoint/rtmpose/cocktail14/rtmw_cocktail14.md) 从原图裁剪中估计 133 个关键点。用实例掩码检查关键点归属，搭配 [MediaPipe Pose](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) 补齐低置信关节和相对深度。RTMW-L 使用 256×192 的官方 ONNX 导出，在 CPU 上运行。首次使用会下载约 203 MiB 的 SDK 压缩包，缓存为 `models/rtmw-l-256.onnx`。
+3. 「跟随原图姿态」沿骨架摆放内置角色。自定义角色按肩、髋和头部锚点变换躯干，按手掌和指尖对齐手部，支撑脚的鞋底对齐照片中的接触点。带背面重建配置的素材会为背朝镜头的人切换到简化的背部贴图。「保留素材姿态」按原人物的位置和可见高度等比放置。关节不足的人也会按素材姿态放置。
+4. 按人物在画面中的底边高度估算前后顺序。合并所有原人物掩码后，用 [LaMa](https://github.com/advimman/lama) 一次补全背景，只回写换完角色后仍露出的区域。同一张照片换角色时复用补好的背景。设置里可切回 OpenCV Telea 做对照。
 
 距离很远、只露出很小部分的人可能漏检。对单张素材采用二维关节投影。被手臂挡住的躯干通过同区域纹理补全，侧身及背面仍受素材原视角限制。大块遮挡后面的纹理和线条根据可见背景推测，阴影和复杂遮挡仍可能留下痕迹。LaMa 首次使用会下载约 196 MiB 的 TorchScript 权重，程序会按 [IOPaint 上游校验值](https://github.com/Sanster/IOPaint/blob/main/iopaint/model/lama.py) 核验。也可以把上游权重放到 `models/big-lama.pt`。
 

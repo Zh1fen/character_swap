@@ -167,6 +167,10 @@ async function replacePhoto() {
     result = await request("/api/replace", { method: "POST", body: fields });
     const status = [`已替换 ${result.people} 人`];
     status.push(result.segmenter === "sam3" ? "SAM 3 分割" : "SAM 2.1 分割");
+    const poseModels = result.pose_estimators;
+    if (fields.get("mode") === "follow" && poseModels?.["rtmw-l"]) {
+      status.push(`RTMW-L 姿态 ${poseModels["rtmw-l"]}/${result.people}`);
+    }
     if (result.fallback) status.push(`${result.fallback} 人沿用素材姿态`);
     status.push(`修补区 ${(100 * result.exposed_fraction).toFixed(2)}%`);
     byId("status").textContent = status.join(" · ");

@@ -7,10 +7,11 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
+from core.articulation import _lock_sole
 from core.characters import BUILTINS, character_preview, draw_character
 from core.composite import render_swap, stack_roles
 from core.materials import place_material, render_material
-from core.people import find_people
+from core.people import _foot_contacts, _merge_pose, find_people
 from core.vision import JOINTS, Pose
 
 
@@ -128,6 +129,43 @@ class MaterialTests(unittest.TestCase):
 
 
 class PeopleTests(unittest.TestCase):
+    def test_wholebody_recovers_rear_orientation_when_reference_swaps_sides(self):
+        coordinates = [
+            (50, 15), (30, 30), (70, 30), (25, 45), (75, 45), (22, 56), (78, 56),
+            (40, 70), (60, 70), (38, 85), (62, 85), (37, 107), (64, 107),
+        ]
+        points = {key: np.array(xy) for key, xy in zip(JOINTS, coordinates, strict=True)}
+        swapped = {
+            name: points[name.replace("left_", "right_") if name.startswith("left_")
+                         else name.replace("right_", "left_")]
+            for name in JOINTS
+        }
+        depth = dict.fromkeys(JOINTS, 0.)
+        depth["right_wrist"] = .2
+        pose = _merge_pose(points, Pose(swapped, depth))
+        self.assertEqual(pose.estimator, "rtmw-l")
+        self.assertTrue(pose.back_facing)
+        self.assertEqual(pose.z["left_wrist"], .2)
+
+    def test_only_grounded_foot_gets_a_contact_and_sole_aligns(self):
+        xy = {name: np.array([50., 20.]) for name in JOINTS}
+        xy.update({name: np.array(value) for name, value in {
+            "left_hip": (40, 65), "right_hip": (60, 65),
+            "left_knee": (40, 90), "right_knee": (70, 105),
+            "left_ankle": (40, 109), "right_ankle": (55, 86),
+            "left_heel": (39, 111), "left_toe": (44, 113),
+            "right_heel": (55, 87), "right_toe": (52, 88),
+        }.items()})
+        mask = np.zeros((128, 100), bool)
+        mask[109:114, 37:47] = True
+        contacts = _foot_contacts(Pose(xy, {}), mask).xy
+        self.assertIn("left_contact", contacts)
+        self.assertNotIn("right_contact", contacts)
+        foot = np.zeros((128, 100, 4), np.float32)
+        foot[103:109, 38:45, 3] = 1
+        placed, _ = _lock_sole(foot, contacts["left_contact"], 45.)
+        self.assertAlmostEqual(np.nonzero(placed[:, :, 3] > .45)[0].max(), 113, delta=1)
+
     def test_separate_masks_keep_people_without_complete_keypoints(self):
         image = np.zeros((70, 90, 3), np.uint8)
         near = np.zeros((70, 90), bool)

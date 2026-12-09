@@ -1,5 +1,6 @@
 """人物替换业务流程，与网页及 HTTP 接口独立。"""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
@@ -34,6 +35,7 @@ class Replacement:
     fallback: int
     exposed_fraction: float
     segmenter: str
+    pose_estimators: dict[str, int]
 
 
 def artwork_path(role: str) -> Path | None:
@@ -99,4 +101,5 @@ def replace_people(
         fallback=count - follow_count if follow else 0,
         exposed_fraction=float(result.exposed.mean()),
         segmenter=previous.segmenter,
+        pose_estimators=dict(Counter(p.pose.estimator for p in previous.people if p.pose is not None)),
     )

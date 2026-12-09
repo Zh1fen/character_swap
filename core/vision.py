@@ -47,6 +47,8 @@ SKELETON = (
 class Pose:
     xy: dict[str, np.ndarray]
     z: dict[str, float]
+    estimator: str = "mediapipe"
+    back_facing: bool = False
 
     def midpoint(self, part: str) -> np.ndarray:
         return (self.xy[f"left_{part}"] + self.xy[f"right_{part}"]) / 2
@@ -198,6 +200,13 @@ def inspect_pose(rgb: np.ndarray, mask: np.ndarray, pose: Pose | None) -> np.nda
     for start, end in SKELETON:
         cv2.line(preview, tuple(pose.xy[start].astype(int)), tuple(pose.xy[end].astype(int)),
                  (245, 213, 92), 2, cv2.LINE_AA)
-    for coordinate in pose.xy.values():
-        cv2.circle(preview, tuple(coordinate.astype(int)), 3, (255, 251, 228), -1, cv2.LINE_AA)
+    for side in ("left", "right"):
+        for a, b in (("wrist", "palm"), ("palm", "fingertip"), ("heel", "toe")):
+            first, second = f"{side}_{a}", f"{side}_{b}"
+            if first in pose.xy and second in pose.xy:
+                cv2.line(preview, tuple(pose.xy[first].astype(int)), tuple(pose.xy[second].astype(int)),
+                         (147, 222, 255), 2, cv2.LINE_AA)
+    for name, coordinate in pose.xy.items():
+        color, radius = ((255, 142, 177), 5) if name.endswith("_contact") else ((255, 251, 228), 3)
+        cv2.circle(preview, tuple(coordinate.astype(int)), radius, color, -1, cv2.LINE_AA)
     return preview

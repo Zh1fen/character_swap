@@ -1,5 +1,6 @@
 """在照片中检测、分割并估计每个人的姿态。"""
 
+import logging
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -7,7 +8,17 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .vision import Pose, _sam, estimate_pose, inspect_pose, segmentation_backend
+from .vision import (
+    JOINTS,
+    Pose,
+    _sam,
+    estimate_pose,
+    inspect_pose,
+    segmentation_backend,
+)
+from .wholebody import observations
+
+LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -85,7 +96,7 @@ def _pad_box(box, shape, factor):
     return (max(0, left - dx), max(0, top - dy), min(shape[1], right + dx), min(shape[0], bottom + dy))
 
 
-def _local_pose(rgb: np.ndarray, mask: np.ndarray, box: tuple[int, int, int, int]) -> Pose | None:
+def _mediapipe_pose(rgb, mask, box):
     left, top, right, bottom = _pad_box(box, mask.shape, .12)
     cutout = rgb[top:bottom, left:right].copy()
     local_mask = mask[top:bottom, left:right]
@@ -107,6 +118,90 @@ def _local_pose(rgb: np.ndarray, mask: np.ndarray, box: tuple[int, int, int, int
         if not (left - 3 <= x <= right + 3 and top - 3 <= y <= bottom + 3):
             return None
     return Pose(xy, pose.z)
+
+
+def _source_side(name):
+    side, _, landmark = name.partition("_")
+    if side not in ("left", "right"):
+        return name
+    return f"{'right' if side == 'left' else 'left'}_{landmark}"
+
+
+def _merge_pose(primary, reference):
+    """优先采用属于当前人物的 RTMW 点，用 MediaPipe 补漏点和相对深度。"""
+    if not primary:
+        return reference
+    anchors = ("left_shoulder", "right_shoulder", "left_hip", "right_hip")
+    if len(set(anchors) & primary.keys()) < 3:
+        return reference
+    use_opposite = False
+    if reference is not None:
+        common = [name for name in anchors if name in primary]
+        direct = sum(np.linalg.norm(primary[name] - reference.xy[name]) for name in common)
+        swapped = sum(np.linalg.norm(primary[name] - reference.xy[_source_side(name)]) for name in common)
+        use_opposite = swapped + reference.torso * .20 < direct
+        if min(direct, swapped) / len(common) > .40 * reference.torso:
+            return reference
+    depth = {}
+    points = {}
+    if reference is not None:
+        points = {_source_side(name) if use_opposite else name: value for name, value in reference.xy.items()}
+        depth = {_source_side(name) if use_opposite else name: value for name, value in reference.z.items()}
+    points.update(primary)
+    if not set(JOINTS) <= points.keys():
+        return reference
+    pose = Pose(points, {name: depth.get(name, 0.) for name in JOINTS}, "rtmw-l")
+    if pose.torso < 8:
+        return reference
+    down = (pose.midpoint("hip") - pose.midpoint("shoulder")) / pose.torso
+    across = np.array([down[1], -down[0]])
+    shoulder = np.dot(points["left_shoulder"] - points["right_shoulder"], across)
+    hip = np.dot(points["left_hip"] - points["right_hip"], across)
+    # 背向镜头时，解剖学左肩投影到画面左侧。侧身时左右点靠近，保留原素材角度。
+    rear = shoulder < -.23 * pose.torso and hip < -.10 * pose.torso
+    return replace(pose, back_facing=bool(rear))
+
+
+def _local_pose(rgb: np.ndarray, mask: np.ndarray, box: tuple[int, int, int, int]) -> Pose | None:
+    reference = _mediapipe_pose(rgb, mask, box)
+    try:
+        points = observations(rgb, box, mask)
+    except (OSError, ImportError) as error:
+        LOG.warning("RTMW-L 暂不可用，使用 MediaPipe。%s", error)
+        return reference
+    return _merge_pose(points, reference)
+
+
+def _foot_contacts(pose, mask):
+    if pose is None:
+        return None
+    points = dict(pose.xy)
+    height, width = mask.shape
+    for side, other in (("left", "right"), ("right", "left")):
+        ankle = points[f"{side}_ankle"]
+        knee = points[f"{side}_knee"]
+        if (points[f"{other}_ankle"][1] - ankle[1] > pose.torso * .36
+                and ankle[1] - knee[1] < pose.torso * .32):
+            continue  # 屈膝抬起的脚不吸附到地面。
+        heel, toe = points.get(f"{side}_heel"), points.get(f"{side}_toe")
+        if heel is None or toe is None or np.linalg.norm(toe - ankle) > .50 * pose.torso:
+            continue
+        center = (heel + toe) / 2
+        radius = max(3, round(pose.torso * .12))
+        x, y = np.rint(center).astype(int)
+        x0, x1 = max(0, x - radius), min(width, x + radius + 1)
+        y0, y1 = max(0, y - radius), min(height, y + radius + 1)
+        yy, xx = np.nonzero(mask[y0:y1, x0:x1])
+        ground = max(toe[1], heel[1])
+        if len(yy) >= 5:
+            sole_y = float(np.percentile(yy + y0, 93))
+            if abs(sole_y - ground) <= .11 * pose.torso:
+                ground = sole_y
+                sole = abs(yy + y0 - sole_y) <= 3
+                if sole.any():
+                    center[0] = np.median(xx[sole] + x0)
+        points[f"{side}_contact"] = np.array([center[0], ground])
+    return replace(pose, xy=points)
 
 
 def _cover_extremities(mask, pose):
@@ -161,7 +256,11 @@ def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None) -> 
             people.append(Person(box, scoped, _local_pose(rgb, scoped, box)))
     if not people:
         raise ValueError("检测到人物，但没有得到可用的分割轮廓。")
-    people = [replace(person, mask=_cover_extremities(person.mask, person.pose)) for person in people]
+    people = [
+        replace(person, pose=_foot_contacts(person.pose, person.mask),
+                mask=_cover_extremities(person.mask, person.pose))
+        for person in people
+    ]
     return tuple(sorted(people, key=lambda person: person.ground)), len(boxes)
 
 

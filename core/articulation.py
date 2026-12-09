@@ -20,6 +20,7 @@ class Rig:
     textures: dict
     terminals: dict
     facing: int
+    rear_torso: np.ndarray | None = None
 
 
 def _unit(vector):
@@ -144,6 +145,34 @@ def _restore_torso(rgba, mask, profile, scale):
     return output
 
 
+def _rear_surface(body, pose, profile, scale):
+    """用素材的外侧皮肤颜色重建简化背面，去掉原贴图上的五官和肚皮。"""
+    height, width = body.shape[:2]
+    silhouette = body[:, :, 3] > 190
+    belly = _polygon((height, width), np.array(profile["belly"]) * scale) > 0
+    yy, xx = np.indices((height, width), dtype=np.float32)
+    nose = pose.xy["nose"]
+    face = np.hypot(xx - nose[0], yy - nose[1]) < .36 * pose.torso
+    valid = silhouette & ~belly & ~face & (body[:, :, 0] > 130)
+    if not valid.any():
+        return None
+    work_size = (max(1, width // 4), max(1, height // 4))
+    rgb = body[:, :, :3].astype(np.float32)
+    weight = cv2.resize(valid.astype(np.float32), work_size, interpolation=cv2.INTER_AREA)
+    colors = cv2.resize(rgb * valid[:, :, None], work_size, interpolation=cv2.INTER_AREA)
+    guess = np.broadcast_to(np.median(rgb[valid], axis=0), colors.shape).copy()
+    for sigma in (22, 10, 4):
+        count = cv2.GaussianBlur(weight, (0, 0), sigma)[:, :, None]
+        mean = cv2.GaussianBlur(colors, (0, 0), sigma) / np.maximum(count, 1e-6)
+        opacity = np.clip(count * 8, 0, 1)
+        guess = guess * (1 - opacity) + mean * opacity
+    rear = body.copy()
+    distance = cv2.distanceTransform(silhouette.astype(np.uint8), cv2.DIST_L2, 5)
+    shade = .91 + .10 * np.clip(distance / max(1, pose.torso * .25), 0, 1)
+    rear[:, :, :3] = np.uint8(np.rint((cv2.resize(guess, (width, height)) * shade[:, :, None]).clip(0, 255)))
+    return _premultiply(rear)
+
+
 def build_rig(rgba: np.ndarray, pose: Pose, profile: dict | None = None) -> Rig:
     """重建不可见的躯干像素，并缓存手、脚、上臂、前臂、大腿和小腿纹理。"""
     body = rgba.copy()
@@ -174,7 +203,8 @@ def build_rig(rgba: np.ndarray, pose: Pose, profile: dict | None = None) -> Rig:
             terminal = _terminal(rgba, (start, tip, polygon), pose.torso)
             if terminal is not None:
                 terminals[key] = terminal
-    return Rig(_premultiply(body), pose, textures, terminals, 0 if profile is None else profile.get("facing", 0))
+    rear = _rear_surface(body, pose, profile, scale) if profile is not None and profile.get("rear_view") else None
+    return Rig(_premultiply(body), pose, textures, terminals, 0 if profile is None else profile.get("facing", 0), rear)
 
 
 def _over(canvas, layer):
@@ -190,6 +220,69 @@ def _affine(image, start, endpoint, new_start, new_endpoint, scale, size, *, mir
     matrix = np.column_stack((target * along, normal * scale)) @ np.column_stack((axis, _cross(axis))).T
     offset = new_start - matrix @ start
     return cv2.warpAffine(image, np.column_stack((matrix, offset)), size)
+
+
+def _body_layer(rig, target, size, mirror, scale):
+    art = rig.pose
+    src, dst = art.midpoint("shoulder"), target.midpoint("shoulder")
+    source_down = _unit(art.midpoint("hip") - src)
+    down = _unit(target.midpoint("hip") - dst)
+    across = _cross(down) * (-1 if mirror else 1)
+    spans = [np.linalg.norm(pose.xy["left_shoulder"] - pose.xy["right_shoulder"]) for pose in (art, target)]
+    shape_scale = np.clip(.60 + .40 * spans[1] / max(spans[0] * scale, 1), .75, 1.13)
+    basis = np.column_stack((source_down, _cross(source_down)))
+    transform = np.column_stack((down * scale, across * scale * shape_scale)) @ basis.T
+    inverse = np.linalg.inv(transform)
+    plate = rig.rear_torso if target.back_facing and rig.rear_torso is not None else rig.torso
+    head = target.xy["nose"]
+    if plate is rig.rear_torso:
+        # 背面用耳部位置稳定头饰，避免把不可见的鼻点当作可靠的定位。
+        ears = [target.xy[name] for name in ("left_ear", "right_ear") if name in target.xy]
+        if ears:
+            head = np.mean(ears, axis=0)
+    distance = head - (dst + transform @ (art.xy["nose"] - src))
+    limit = .35 * target.torso
+    shift = inverse @ (distance * min(1., limit / max(float(np.linalg.norm(distance)), 1.)))
+    yy, xx = np.indices((size[1], size[0]), dtype=np.float32)
+    sx = (xx - dst[0]) * inverse[0, 0] + (yy - dst[1]) * inverse[0, 1] + src[0]
+    sy = (xx - dst[0]) * inverse[1, 0] + (yy - dst[1]) * inverse[1, 1] + src[1]
+    # 肩以下留在人体骨架上。颈部用平滑过渡把头当成独立部件。
+    along = (sx - src[0]) * source_down[0] + (sy - src[1]) * source_down[1]
+    head_axis = min(-.12 * art.torso, np.dot(art.xy["nose"] - src, source_down) + .08 * art.torso)
+    point = along
+    for _ in range(7):
+        weight = np.clip(point / head_axis, 0, 1)
+        weight = weight * weight * (3 - 2 * weight)
+        point = along - np.dot(shift, source_down) * weight
+    return cv2.remap(plate, (sx - shift[0] * weight).astype(np.float32),
+                     (sy - shift[1] * weight).astype(np.float32), cv2.INTER_LINEAR)
+
+
+def _shadow(canvas, contact, torso):
+    height, width = canvas.shape[:2]
+    if not (0 <= contact[0] < width and 0 <= contact[1] < height):
+        return
+    x, y = np.rint(contact).astype(int)
+    wide, thin = max(2., torso * .13), max(1., torso * .026)
+    x0, x1 = max(0, x - round(3 * wide)), min(width, x + round(3 * wide) + 1)
+    y0, y1 = max(0, y - round(3 * thin)), min(height, y + round(3 * thin) + 1)
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    opacity = .23 * np.exp(-.5 * (((xx - x) / wide)**2 + ((yy - y) / thin)**2))
+    tint = np.array([.12, .10, .085, 1.], np.float32)
+    _over(canvas[y0:y1, x0:x1], np.float32(opacity[:, :, None] * tint))
+
+
+def _lock_sole(layer, contact, torso):
+    """把角色脚掌最低的一小段贴到照片里的脚底接触位置。"""
+    yy, xx = np.nonzero(layer[:, :, 3] > .45)
+    if not len(yy):
+        return layer, np.zeros(2)
+    floor = np.percentile(yy, 97)
+    near_floor = yy >= floor - max(2, .025 * torso)
+    sole = np.array([np.median(xx[near_floor]), floor])
+    shift = np.clip(contact - sole, -np.array([.07, .20]) * torso, np.array([.07, .20]) * torso)
+    matrix = np.column_stack((np.eye(2), shift))
+    return cv2.warpAffine(layer, matrix, layer.shape[1::-1]), shift
 
 
 def _limb(canvas, joints, widths, texture, *, fade_root=False):
@@ -235,16 +328,16 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     down = _unit(target.midpoint("hip") - target.midpoint("shoulder"))
     lateral = float(np.dot(target.xy["nose"] - target.midpoint("shoulder"), -_cross(down)))
     # 照片里的脸明显偏向另一侧时，镜像素材并交换左右配件。
-    mirror = bool(rig.facing * lateral < -.17 * target.torso)
+    mirror = bool(not (target.back_facing and rig.rear_torso is not None) and rig.facing * lateral < -.17 * target.torso)
     near, far = sorted(SIDES, key=lambda s: target.z[f"{s}_shoulder"] + target.z[f"{s}_hip"])
 
     def limb(side, chain, front=False):
         art_side = SIDES[1 - SIDES.index(side)] if mirror else side
         key = f"{art_side}_{chain[0]}"
-        joints = np.array([target.xy[f"{side}_{joint}"] for joint in chain])
+        joints = np.array([target.xy[f"{side}_{joint}"] for joint in chain], dtype=np.float32)
         widths = target.torso * np.array([.15, .114, .063] if chain == ARMS else [.207, .145, .066])
         texture = rig.textures[key][:, ::-1] if mirror else rig.textures[key]
-        _limb(canvas, joints, np.maximum(widths, 1.25), texture, fade_root=front)
+        layer = None
         if key in rig.terminals:
             sprite, start, tip, unit = rig.terminals[key]
             end = joints[-1]
@@ -252,6 +345,12 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
             scale = float(np.clip(target.torso / unit, .04, 6)) * (.85 if chain == LEGS else 1)
             if chain == ARMS:
                 direction = target.xy.get(f"{side}_palm", end + joints[-1] - joints[-2]) - end
+                fingertip = target.xy.get(f"{side}_fingertip")
+                if fingertip is not None:
+                    length = np.linalg.norm(fingertip - end)
+                    if .07 * target.torso <= length <= .36 * target.torso:
+                        direction = (fingertip - end) * .7 + direction * .3
+                        length_scale = np.clip(length / max(np.linalg.norm(tip - start), 1), scale * .65, scale * 1.30)
             else:
                 toe = target.xy.get(f"{side}_toe")
                 heel = target.xy.get(f"{side}_heel", end)
@@ -269,10 +368,20 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                     direction = default
             if np.linalg.norm(direction) < target.torso * .035:
                 direction = joints[-1] - joints[-2] if chain == ARMS else down
-            _over(canvas, _affine(sprite, start, tip, end, end + direction, scale, size,
-                                  mirror=mirror, length_scale=length_scale))
+            layer = _affine(sprite, start, tip, end, end + direction, scale, size,
+                            mirror=mirror, length_scale=length_scale)
+            if chain == LEGS and f"{side}_contact" in target.xy:
+                layer, shift = _lock_sole(layer, target.xy[f"{side}_contact"], target.torso)
+                joints[-1] += shift
+        _limb(canvas, joints, np.maximum(widths, 1.25), texture, fade_root=front)
+        if layer is not None:
+            _over(canvas, layer)
 
     # 用相对深度确定遮挡。腿在身体下方，伸到胸口前的手臂在躯干上方。
+    for side in SIDES:
+        contact = target.xy.get(f"{side}_contact")
+        if contact is not None:
+            _shadow(canvas, contact, target.torso)
     for side in (far, near):
         limb(side, LEGS)
     forward = [side for side in (far, near)
@@ -280,8 +389,7 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     for side in SIDES:
         if side not in forward:
             limb(side, ARMS)
-    _over(canvas, _affine(rig.torso, rig.pose.midpoint("shoulder"), rig.pose.midpoint("hip"),
-                          target.midpoint("shoulder"), target.midpoint("hip"), body_scale, size, mirror=mirror))
+    _over(canvas, _body_layer(rig, target, size, mirror, body_scale))
     for side in forward:
         limb(side, ARMS, front=True)
     canvas[:, :, :3] /= np.maximum(canvas[:, :, 3:4], 1e-6)
