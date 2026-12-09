@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .articulation import Rig, build_rig, render_rig
 from .vision import JOINTS, ROOT, Pose, estimate_pose, image_array, segment
 
 ROLES = ROOT / "roles"
@@ -34,10 +35,32 @@ def _read_pose(sidecar: Path, width: int, height: int) -> Pose:
     return pose
 
 
+def _rig_settings(path: Path) -> dict | None:
+    profile = path.with_suffix(".rig.json")
+    if not profile.is_file():
+        profile = Path(__file__).with_name("rig_profiles") / f"{path.stem}.json"
+    return json.loads(profile.read_text(encoding="utf-8")) if profile.is_file() else None
+
+
+def _white_background_alpha(rgb):
+    # 为已标明的白底素材按颜色取最大轮廓，抑制脚底的淡色投影。
+    saturation = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)[:, :, 1]
+    contours, _ = cv2.findContours(np.uint8(saturation > 62), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        raise ValueError("白底角色素材没有可用的前景轮廓。")
+    mask = np.zeros(rgb.shape[:2], np.uint8)
+    cv2.drawContours(mask, [max(contours, key=cv2.contourArea)], -1, 255, cv2.FILLED)
+    return cv2.GaussianBlur(mask, (5, 5), .9)
+
+
 def load_material(path: Path, device: str, *, need_pose: bool = True) -> tuple[np.ndarray, Pose | None]:
     with Image.open(path) as image:
         rgba = image_array(image, "RGBA", long_side=900)
     has_alpha = np.any(rgba[:, :, 3] < 255)
+    profile = _rig_settings(path)
+    if not has_alpha and profile is not None and profile.get("background") == "white":
+        rgba[:, :, 3] = _white_background_alpha(rgba[:, :, :3])
+        has_alpha = True
     if has_alpha and not need_pose:
         return rgba, None
     height, width = rgba.shape[:2]
@@ -58,71 +81,8 @@ def load_material(path: Path, device: str, *, need_pose: bool = True) -> tuple[n
     return rgba, pose
 
 
-def _radial_basis(points: np.ndarray, controls: np.ndarray) -> np.ndarray:
-    squared = np.square(points[:, None, :] - controls[None, :, :]).sum(axis=2)
-    return squared * np.log(np.maximum(squared, 1e-10))
-
-
-def _displacement(points, controls, offsets):
-    """用薄板样条从有限的关节位移得到连续、平滑的逆变形。"""
-    affine = np.column_stack((np.ones(len(controls)), controls))
-    system = np.block([
-        [_radial_basis(controls, controls) + np.eye(len(controls)) * .003, affine],
-        [affine.T, np.zeros((3, 3))],
-    ])
-    weights = np.linalg.solve(system, np.vstack((offsets, np.zeros((3, 2)))))
-    return (
-        _radial_basis(points, controls) @ weights[:-3]
-        + np.column_stack((np.ones(len(points)), points)) @ weights[-3:]
-    )
-
-
-def warp_material(rgba: np.ndarray, original: Pose, target: Pose, size: tuple[int, int]) -> np.ndarray:
-    """把单张角色贴图整体放到目标位置，再沿关节平滑调整姿态。"""
-    source_ankles = original.midpoint("ankle")
-    target_ankles = target.midpoint("ankle")
-    source_height = np.linalg.norm(original.xy["nose"] - source_ankles)
-    target_height = np.linalg.norm(target.xy["nose"] - target_ankles)
-    scale = float(target_height / max(source_height, 1))
-    source_center = np.array([original.midpoint("hip")[0], source_ankles[1]])
-    target_center = np.array([target.midpoint("hip")[0], target_ankles[1]])
-    origin = target_center - source_center * scale
-
-    source = np.array([original.xy[name] * scale + origin for name in JOINTS])
-    destination = np.array([target.xy[name] for name in JOINTS])
-    unit = max(target.torso, 12)
-    delta = (destination - source) * .55
-    distance = np.linalg.norm(delta, axis=1, keepdims=True)
-    delta *= np.minimum(1, .32 * unit / np.maximum(distance, 1e-6))
-
-    # 约束头部周围的点一起移动，突出眼睛和脸部等身份特征。
-    head_offsets = np.array([[-.15, 0], [.15, 0], [0, -.18], [0, .18]]) * unit
-    head_points = source[0] + head_offsets
-    positions = np.concatenate((source + delta, head_points + delta[0]))
-    offsets = -np.concatenate((delta, np.repeat(delta[:1], len(head_points), axis=0)))
-
-    # 在角色外用静止的锚点限制形变外推，避免把人物拖到画面其他区域。
-    low = np.minimum(positions.min(axis=0), origin) - unit * .7
-    high = np.maximum(positions.max(axis=0), origin + np.array(rgba.shape[1::-1]) * scale) + unit * .7
-    bounds = np.array([[x, y] for x in (low[0], high[0]) for y in (low[1], high[1])])
-    controls = (np.concatenate((positions, bounds)) - target_center) / unit
-    offsets = np.vstack((offsets, np.zeros((len(bounds), 2)))) / unit
-
-    width, height = size
-    yy, xx = np.mgrid[0:height:complex(0, max(16, height // 6)),
-                      0:width:complex(0, max(16, width // 6))]
-    grid = np.stack((xx * (width - 1) / width, yy * (height - 1) / height), axis=-1)
-    sampled = _displacement((grid.reshape(-1, 2) - target_center) / unit, controls, offsets)
-    shift = cv2.resize(sampled.reshape(grid.shape).astype(np.float32) * unit, size)
-    yy, xx = np.indices((height, width), dtype=np.float32)
-    map_x = np.float32((xx + shift[:, :, 0] - origin[0]) / max(scale, .01))
-    map_y = np.float32((yy + shift[:, :, 1] - origin[1]) / max(scale, .01))
-
-    alpha = rgba[:, :, 3:4].astype(np.float32) / 255
-    premultiplied = np.concatenate((rgba[:, :, :3].astype(np.float32) / 255 * alpha, alpha), axis=2)
-    layer = cv2.remap(premultiplied, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-    layer[:, :, :3] /= np.maximum(layer[:, :, 3:4], 1e-6)
-    return np.uint8(np.rint(layer.clip(0, 1) * 255))
+def load_rig(path: Path, rgba: np.ndarray, pose: Pose) -> Rig:
+    return build_rig(rgba, pose, _rig_settings(path))
 
 
 def place_material(
@@ -160,4 +120,4 @@ def render_material(
     rgba, original = load_material(path, device, need_pose=person is None)
     if person is not None:
         return place_material(rgba, person, target)
-    return warp_material(rgba, original, target, size)
+    return render_rig(load_rig(path, rgba, original), target, size)

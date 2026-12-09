@@ -73,7 +73,7 @@ def _process(data, role, device, mode, repair, cached):
     height, width = result.images["result"].shape[:2]
     details = {
         "people": result.people, "candidates": result.candidates, "fallback": result.fallback,
-        "exposed_fraction": result.exposed_fraction, "width": width, "height": height,
+        "exposed_fraction": result.exposed_fraction, "segmenter": result.segmenter, "width": width, "height": height,
     }
     return analysis, images, details
 

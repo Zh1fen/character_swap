@@ -101,6 +101,13 @@ class MaterialTests(unittest.TestCase):
         ]
         points = {name: np.array(xy, dtype=np.float32) for name, xy in zip(JOINTS, coordinates, strict=True)}
         pose = Pose(points, dict.fromkeys(JOINTS, 0.0))
+        target = Pose({
+            **points,
+            "left_elbow": np.array([146, 49]),
+            "left_wrist": np.array([158, 25]),
+            "right_elbow": np.array([54, 52]),
+            "right_wrist": np.array([18, 54]),
+        }, pose.z)
         size = (200, 200)
         sprite = draw_character(pose, size, BUILTINS[0])
         with tempfile.TemporaryDirectory() as temp:
@@ -109,10 +116,15 @@ class MaterialTests(unittest.TestCase):
             path.with_suffix(".json").write_text(
                 json.dumps({name: (xy / 199).tolist() for name, xy in points.items()}), encoding="utf-8"
             )
-            result = render_material(path, pose, size, "cpu")
+            result = render_material(path, target, size, "cpu")
         self.assertEqual(result.shape, (200, 200, 4))
         self.assertGreater(np.count_nonzero(result[:, :, 3] > 220), 1000)
         self.assertEqual(result[0, 0, 3], 0)
+        for joint in ("left_elbow", "left_wrist", "right_elbow", "right_wrist"):
+            x, y = target.xy[joint]
+            self.assertGreater(result[y, x, 3], 220, joint)
+        x, y = np.int32(points["left_wrist"])
+        self.assertEqual(result[y, x, 3], 0)
 
 
 class PeopleTests(unittest.TestCase):
@@ -124,6 +136,7 @@ class PeopleTests(unittest.TestCase):
         far[8:44, 56:72] = True
         boxes = [(12, 15, 34, 58), (56, 8, 72, 44), (12, 15, 34, 58)]
         with (
+            patch("core.people.segmentation_backend", return_value="sam3"),
             patch("core.people._boxes", return_value=boxes),
             patch("core.people._mask_prompts", return_value=(near, far, near)),
             patch("core.people._local_pose", return_value=None),

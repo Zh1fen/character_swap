@@ -1,9 +1,11 @@
-"""用 MediaPipe 找人体关节，用关节框提示 SAM 2.1 分割整个人。"""
+"""MediaPipe 姿态估计与 SAM 3 提示分割。"""
 
+import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import monotonic
 from urllib.request import urlopen
 
 import cv2
@@ -11,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
-SAM_ID = "facebook/sam2.1-hiera-tiny"
+SAM_ID = "facebook/sam3"
 POSE_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
     "pose_landmarker_full/float16/1/pose_landmarker_full.task"
@@ -25,6 +27,8 @@ JOINTS = {
     "left_knee": 25, "right_knee": 26,
     "left_ankle": 27, "right_ankle": 28,
 }
+EXTREMITIES = {"left_palm": (17, 19), "right_palm": (18, 20),
+               "left_toe": (31,), "right_toe": (32,)}
 SKELETON = (
     ("left_shoulder", "right_shoulder"), ("left_hip", "right_hip"),
     *(
@@ -96,14 +100,51 @@ def estimate_pose(rgb: np.ndarray) -> tuple[Pose, np.ndarray]:
     visible = landmarks[:, 3] >= 0.35
     if pose.torso < 12 or np.count_nonzero(visible[list(JOINTS.values())]) < 9:
         raise ValueError("可见关节太少。请使用四肢轮廓较清楚的全身照。")
+    for name, indices in EXTREMITIES.items():
+        if visible[list(indices)].all():
+            xy[name] = landmarks[list(indices), :2].mean(axis=0)
     return pose, landmarks[visible, :2]
+
+
+def segmentation_backend() -> str:
+    from huggingface_hub import get_token, try_to_load_from_cache
+
+    if os.environ.get("CHARACTER_SWAP_SAM3_PATH"):
+        return "sam3"
+    cached = try_to_load_from_cache(SAM_ID, "model.safetensors")
+    token = get_token()
+    if isinstance(cached, str) or (token and _authorized_checkpoint(token, int(monotonic() // 45))):
+        return "sam3"
+    return "maskrcnn"
+
+
+@lru_cache(maxsize=1)
+def _authorized_checkpoint(token, _interval):
+    from huggingface_hub import get_hf_file_metadata, hf_hub_url
+    from huggingface_hub.errors import HfHubHTTPError
+
+    try:
+        get_hf_file_metadata(hf_hub_url(SAM_ID, "config.json"), token=token, timeout=5)
+    except HfHubHTTPError:
+        return False
+    return True
 
 
 @lru_cache(maxsize=1)
 def _sam(device: str):
-    from transformers import Sam2Model, Sam2Processor
+    import torch
+    from huggingface_hub.errors import GatedRepoError
+    from transformers import Sam3TrackerModel, Sam3TrackerProcessor
 
-    return Sam2Processor.from_pretrained(SAM_ID), Sam2Model.from_pretrained(SAM_ID).to(device).eval()
+    path = os.environ.get("CHARACTER_SWAP_SAM3_PATH", SAM_ID)
+    dtype = torch.float16 if device.startswith("cuda") else torch.float32
+    try:
+        processor = Sam3TrackerProcessor.from_pretrained(path)
+        model = Sam3TrackerModel.from_pretrained(path, dtype=dtype, attn_implementation="sdpa")
+    except (GatedRepoError, OSError) as error:
+        raise RuntimeError("SAM 3 权重加载失败。请确认 Hugging Face 账号已获 facebook/sam3 访问权限，"
+                           "或检查服务器上的本地权重路径。") from error
+    return processor, model.to(device).eval()
 
 
 def segment(rgb: np.ndarray, pose: Pose, visible: np.ndarray, device: str) -> np.ndarray:
@@ -115,12 +156,23 @@ def segment(rgb: np.ndarray, pose: Pose, visible: np.ndarray, device: str) -> np
     low = np.maximum(visible.min(axis=0) - pose.torso * 0.36, 0)
     high = np.minimum(visible.max(axis=0) + pose.torso * 0.36, (width - 1, height - 1))
     chest = (pose.midpoint("shoulder") * 0.6 + pose.midpoint("hip") * 0.4).tolist()
+    if segmentation_backend() != "sam3":
+        # 只用于无透明通道的角色素材。全图真人备用路径使用 Mask R-CNN。
+        seeds = np.full((height, width), cv2.GC_BGD, np.uint8)
+        left, top = low.astype(int)
+        right, bottom = high.astype(int)
+        seeds[top:bottom + 1, left:right + 1] = cv2.GC_PR_BGD
+        for joint in (chest, pose.xy["nose"]):
+            cv2.circle(seeds, tuple(np.rint(joint).astype(int)), max(2, round(pose.torso * .06)), cv2.GC_FGD, -1)
+        cv2.grabCut(rgb, seeds, None, np.zeros((1, 65)), np.zeros((1, 65)), 5, cv2.GC_INIT_WITH_MASK)
+        return (seeds == cv2.GC_FGD) | (seeds == cv2.GC_PR_FGD)
     processor, model = _sam(device)
     inputs = processor(
         images=Image.fromarray(rgb), input_boxes=[[[*low.tolist(), *high.tolist()]]],
         input_points=[[[chest, pose.xy["nose"].tolist()]]], input_labels=[[[1, 1]]],
         return_tensors="pt",
     ).to(device)
+    inputs["pixel_values"] = inputs["pixel_values"].to(model.dtype)
     with torch.inference_mode():
         result = model(**inputs)
     masks = processor.post_process_masks(result.pred_masks.cpu(), inputs["original_sizes"].cpu())[0][0].numpy()

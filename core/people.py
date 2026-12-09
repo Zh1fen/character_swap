@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .vision import Pose, _sam, estimate_pose, inspect_pose, segment
+from .vision import Pose, _sam, estimate_pose, inspect_pose, segmentation_backend
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,14 @@ def _boxes(rgb: np.ndarray, device: str) -> list[tuple[int, int, int, int]]:
         left, top = max(0, int(x0)), max(0, int(y0))
         right, bottom = min(width, int(np.ceil(x1))), min(height, int(np.ceil(y1)))
         if right - left >= 9 and bottom - top >= 13:
+            area = (right - left) * (bottom - top)
+            # 高置信度的大框完全包含的小框通常是同一人的局部。
+            if any(
+                l <= left and t <= top and r >= right and b >= bottom
+                and area < (r - l) * (b - t) * .55
+                for l, t, r, b in boxes
+            ):
+                continue
             boxes.append((left, top, right, bottom))
     return boxes
 
@@ -64,7 +72,7 @@ def _mask_prompts(rgb, boxes, device):
         with torch.inference_mode():
             pixels = inputs.pop("pixel_values")
             if image_embeddings is None:
-                image_embeddings = model.get_image_embeddings(pixels)
+                image_embeddings = model.get_image_embeddings(pixels.to(model.dtype))
             result = model(**inputs, image_embeddings=image_embeddings, multimask_output=False)
         masks = processor.post_process_masks(result.pred_masks.cpu(), inputs["original_sizes"].cpu())[0]
         yield from masks[:, 0].numpy().astype(bool)
@@ -75,6 +83,32 @@ def _pad_box(box, shape, factor):
     dy = max(2, round((bottom - top) * factor))
     dx = max(2, round((right - left) * factor))
     return (max(0, left - dx), max(0, top - dy), min(shape[1], right + dx), min(shape[0], bottom + dy))
+
+
+@lru_cache(maxsize=1)
+def _mask_rcnn(device: str):
+    from torchvision.models.detection import (
+        MaskRCNN_ResNet50_FPN_Weights,
+        maskrcnn_resnet50_fpn,
+    )
+
+    weights = MaskRCNN_ResNet50_FPN_Weights.DEFAULT
+    model = maskrcnn_resnet50_fpn(weights=weights, box_score_thresh=.40).to(device).eval()
+    return weights.transforms(), model, weights.meta["categories"].index("person")
+
+
+def _mask_rcnn_people(rgb, device):
+    import torch
+
+    transform, model, label = _mask_rcnn(device)
+    with torch.inference_mode():
+        result = model([transform(Image.fromarray(rgb)).to(device)])[0]
+    people = result["labels"] == label
+    return [(tuple(box), mask) for box, mask in zip(
+        result["boxes"][people].round().int().cpu().tolist(),
+        (result["masks"][people, 0] >= .5).cpu().numpy(),
+        strict=True,
+    ) if box[2] - box[0] >= 9 and box[3] - box[1] >= 13]
 
 
 def _local_pose(rgb: np.ndarray, mask: np.ndarray, box: tuple[int, int, int, int]) -> Pose | None:
@@ -101,27 +135,44 @@ def _local_pose(rgb: np.ndarray, mask: np.ndarray, box: tuple[int, int, int, int
     return Pose(xy, pose.z)
 
 
+def _cover_extremities(mask, pose):
+    """小范围补上分割边界漏掉的指尖和脚尖，避免替换后留下旧像素。"""
+    if pose is None:
+        return mask
+    height, width = mask.shape
+    extension = mask.astype(np.uint8)
+    distance = cv2.distanceTransform(1 - extension, cv2.DIST_L2, 3)
+    for side in ("left", "right"):
+        for end, anchor in (("palm", "wrist"), ("toe", "ankle")):
+            name = f"{side}_{end}"
+            if name not in pose.xy:
+                continue
+            x, y = np.rint(pose.xy[name]).astype(int)
+            reach = max(3, round(pose.torso * (.10 if end == "toe" else .055)))
+            if 0 <= x < width and 0 <= y < height and distance[y, x] <= reach * 1.4:
+                start = tuple(np.rint(pose.xy[f"{side}_{anchor}"]).astype(int))
+                cv2.line(extension, start, (x, y), 1, reach)
+                cv2.circle(extension, (x, y), reach, 1, -1)
+    return extension.astype(bool)
+
+
 def find_people(rgb: np.ndarray, device: str) -> tuple[tuple[Person, ...], int]:
     import torch
 
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    boxes = _boxes(rgb, device)
-    if len(boxes) <= 1:
-        # 复用单人路径的关节提示，在清晰的单人照片上保留已有分割效果。
-        try:
-            pose, visible = estimate_pose(rgb)
-            mask = segment(rgb, pose, visible, device)
-        except ValueError:
-            pass
-        else:
-            x, y, width, height = cv2.boundingRect(mask.astype(np.uint8))
-            return (Person((x, y, x + width, y + height), mask, pose),), 1
-    if not boxes:
+    if segmentation_backend() == "sam3":
+        boxes = _boxes(rgb, device)
+        candidates = zip(boxes, _mask_prompts(rgb, boxes, device), strict=True) if boxes else ()
+        count = len(boxes)
+    else:
+        candidates = _mask_rcnn_people(rgb, device)
+        count = len(candidates)
+    if not count:
         raise ValueError("没有找到可替换的人物。")
 
     people = []
-    for box, mask in zip(boxes, _mask_prompts(rgb, boxes, device), strict=True):
+    for box, mask in candidates:
         left, top, right, bottom = _pad_box(box, mask.shape, .08)
         scoped = np.zeros(mask.shape, dtype=bool)
         scoped[top:bottom, left:right] = mask[top:bottom, left:right]
@@ -131,14 +182,18 @@ def find_people(rgb: np.ndarray, device: str) -> tuple[tuple[Person, ...], int]:
         for index, person in enumerate(people):
             overlap = np.count_nonzero(scoped & person.mask)
             # 检测器有时会同时框住整个人和腿部，两块掩码绝大部分重叠时合并。
-            if overlap > .84 * min(area, np.count_nonzero(person.mask)):
+            other_area = np.count_nonzero(person.mask)
+            smaller = min(area, other_area)
+            threshold = .66 if smaller < .4 * max(area, other_area) else .84
+            if overlap > threshold * smaller:
                 people[index] = replace(person, mask=person.mask | scoped)
                 break
         else:
             people.append(Person(box, scoped, _local_pose(rgb, scoped, box)))
     if not people:
         raise ValueError("检测到人物，但没有得到可用的分割轮廓。")
-    return tuple(sorted(people, key=lambda person: person.ground)), len(boxes)
+    people = [replace(person, mask=_cover_extremities(person.mask, person.pose)) for person in people]
+    return tuple(sorted(people, key=lambda person: person.ground)), count
 
 
 def inspect_people(rgb: np.ndarray, people: tuple[Person, ...]) -> np.ndarray:

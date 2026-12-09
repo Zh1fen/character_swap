@@ -22,6 +22,8 @@ python app.py
 
 默认地址为 `http://127.0.0.1:7861`。可用 `--host` 和 `--port` 指定地址，也可用 `--device cpu` 或 `CUDA_VISIBLE_DEVICES` 选择推理设备。初次运行模型会下载权重。
 
+人物分割优先使用 Meta 的 [SAM 3](https://huggingface.co/facebook/sam3)。在模型页面获得访问权限后，在运行服务的账户下执行 `.venv/bin/hf auth login`。也可以用 `CHARACTER_SWAP_SAM3_PATH=/path/to/sam3` 指向已有的 Transformers 权重目录。授权或本地缓存可用后，下一次请求会重新分割。等待授权时使用 torchvision 的 Mask R-CNN，网页结果会显示当前模型。
+
 页面使用原生 HTML、CSS 和 JavaScript，源文件在 `web/`。FastAPI 后端由 `app.py` 启动，推理和合成流程在 `core/workbench.py`。网页与 API 使用同一服务，通过 `/api/replace` 提交图片或示例 ID，再读取结果和诊断图。`/docs` 可查看接口。网页可以从结果标签直接下载 PNG。
 
 ## 素材和示例
@@ -31,11 +33,11 @@ python app.py
 
 ## 如何处理
 
-1. [Faster R-CNN MobileNetV3 FPN](https://docs.pytorch.org/vision/0.22/models/generated/torchvision.models.detection.fasterrcnn_mobilenet_v3_large_fpn.html) 找出照片里的候选人物。[SAM 2.1 Tiny](https://huggingface.co/facebook/sam2.1-hiera-tiny) 用检测框分别分割，合并同一人出现的高度重叠掩码。
-2. [MediaPipe Pose](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) 为每个人找关节。「跟随原图姿态」沿骨架摆放内置角色，普通图片用关节约束连续变形并保护五官。「保留素材姿态」按原人物的位置和可见高度等比放置。关节不足的人也会按素材姿态放置。
+1. [Faster R-CNN MobileNetV3 FPN](https://docs.pytorch.org/vision/0.22/models/generated/torchvision.models.detection.fasterrcnn_mobilenet_v3_large_fpn.html) 找出照片里的候选人物。SAM 3 Tracker 为每个框生成独立掩码，并在整张照片上复用图像特征。高度重叠的局部掩码会合并。
+2. [MediaPipe Pose](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) 为每个人找关节。「跟随原图姿态」沿骨架摆放内置角色，自定义素材拆成头身、四条肢体的纹理和独立手脚。肩、肘、腕、髋、膝、踝分别控制部件的位置和方向，手掌和脚尖关键点控制末端方向。用关节深度估计肢体遮挡，肩膀和关节处做羽化。「保留素材姿态」按原人物的位置和可见高度等比放置。关节不足的人也会按素材姿态放置。
 3. 按人物在画面中的底边高度估算前后顺序。合并所有原人物掩码后，用 [LaMa](https://github.com/advimman/lama) 一次补全背景，只回写换完角色后仍露出的区域。同一张照片换角色时复用补好的背景。设置里可切回 OpenCV Telea 做对照。
 
-距离很远、只露出很小部分的人可能漏检。单张素材图在姿势差异很大时只能部分跟随。大块遮挡后面的纹理和线条根据可见背景推测，阴影和复杂遮挡仍可能留下痕迹。LaMa 首次使用会下载约 196 MiB 的 TorchScript 权重，程序会按 [IOPaint 上游校验值](https://github.com/Sanster/IOPaint/blob/main/iopaint/model/lama.py) 核验。也可以把上游权重放到 `models/big-lama.pt`。
+距离很远、只露出很小部分的人可能漏检。对单张素材采用二维关节投影。被手臂挡住的躯干通过同区域纹理补全，侧身及背面仍受素材原视角限制。大块遮挡后面的纹理和线条根据可见背景推测，阴影和复杂遮挡仍可能留下痕迹。LaMa 首次使用会下载约 196 MiB 的 TorchScript 权重，程序会按 [IOPaint 上游校验值](https://github.com/Sanster/IOPaint/blob/main/iopaint/model/lama.py) 核验。也可以把上游权重放到 `models/big-lama.pt`。
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
