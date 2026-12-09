@@ -48,7 +48,7 @@ def replace_people(
     fingerprint = sha256(repr(rgb.shape).encode() + rgb.tobytes()).hexdigest()
     backend = segmentation_backend()
     if previous is None or previous.fingerprint != fingerprint or previous.segmenter != backend:
-        people, detected = find_people(rgb, device)
+        people, detected = find_people(rgb, device, backend=backend)
         previous = Analysis(fingerprint, people, detected, np.logical_or.reduce([p.mask for p in people]), backend)
 
     def restore(src, removal):

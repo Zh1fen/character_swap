@@ -58,11 +58,11 @@ def _boxes(rgb: np.ndarray, device: str) -> list[tuple[int, int, int, int]]:
     return boxes
 
 
-def _mask_prompts(rgb, boxes, device):
+def _mask_prompts(rgb, boxes, device, backend):
     import torch
 
     image = Image.fromarray(rgb)
-    processor, model = _sam(device)
+    processor, model = _sam(device, backend)
     image_embeddings = None
     for start in range(0, len(boxes), 8):
         batch = boxes[start:start + 8]
@@ -83,32 +83,6 @@ def _pad_box(box, shape, factor):
     dy = max(2, round((bottom - top) * factor))
     dx = max(2, round((right - left) * factor))
     return (max(0, left - dx), max(0, top - dy), min(shape[1], right + dx), min(shape[0], bottom + dy))
-
-
-@lru_cache(maxsize=1)
-def _mask_rcnn(device: str):
-    from torchvision.models.detection import (
-        MaskRCNN_ResNet50_FPN_Weights,
-        maskrcnn_resnet50_fpn,
-    )
-
-    weights = MaskRCNN_ResNet50_FPN_Weights.DEFAULT
-    model = maskrcnn_resnet50_fpn(weights=weights, box_score_thresh=.40).to(device).eval()
-    return weights.transforms(), model, weights.meta["categories"].index("person")
-
-
-def _mask_rcnn_people(rgb, device):
-    import torch
-
-    transform, model, label = _mask_rcnn(device)
-    with torch.inference_mode():
-        result = model([transform(Image.fromarray(rgb)).to(device)])[0]
-    people = result["labels"] == label
-    return [(tuple(box), mask) for box, mask in zip(
-        result["boxes"][people].round().int().cpu().tolist(),
-        (result["masks"][people, 0] >= .5).cpu().numpy(),
-        strict=True,
-    ) if box[2] - box[0] >= 9 and box[3] - box[1] >= 13]
 
 
 def _local_pose(rgb: np.ndarray, mask: np.ndarray, box: tuple[int, int, int, int]) -> Pose | None:
@@ -156,23 +130,18 @@ def _cover_extremities(mask, pose):
     return extension.astype(bool)
 
 
-def find_people(rgb: np.ndarray, device: str) -> tuple[tuple[Person, ...], int]:
+def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None) -> tuple[tuple[Person, ...], int]:
     import torch
 
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    if segmentation_backend() == "sam3":
-        boxes = _boxes(rgb, device)
-        candidates = zip(boxes, _mask_prompts(rgb, boxes, device), strict=True) if boxes else ()
-        count = len(boxes)
-    else:
-        candidates = _mask_rcnn_people(rgb, device)
-        count = len(candidates)
-    if not count:
+    boxes = _boxes(rgb, device)
+    if not boxes:
         raise ValueError("没有找到可替换的人物。")
+    masks = _mask_prompts(rgb, boxes, device, backend or segmentation_backend())
 
     people = []
-    for box, mask in candidates:
+    for box, mask in zip(boxes, masks, strict=True):
         left, top, right, bottom = _pad_box(box, mask.shape, .08)
         scoped = np.zeros(mask.shape, dtype=bool)
         scoped[top:bottom, left:right] = mask[top:bottom, left:right]
@@ -193,7 +162,7 @@ def find_people(rgb: np.ndarray, device: str) -> tuple[tuple[Person, ...], int]:
     if not people:
         raise ValueError("检测到人物，但没有得到可用的分割轮廓。")
     people = [replace(person, mask=_cover_extremities(person.mask, person.pose)) for person in people]
-    return tuple(sorted(people, key=lambda person: person.ground)), count
+    return tuple(sorted(people, key=lambda person: person.ground)), len(boxes)
 
 
 def inspect_people(rgb: np.ndarray, people: tuple[Person, ...]) -> np.ndarray:

@@ -1,4 +1,4 @@
-"""MediaPipe 姿态估计与 SAM 3 提示分割。"""
+"""MediaPipe 姿态估计与 SAM 提示分割。"""
 
 import os
 from dataclasses import dataclass
@@ -13,7 +13,8 @@ import numpy as np
 from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
-SAM_ID = "facebook/sam3"
+SAM3_ID = "facebook/sam3"
+SAM2_ID = "facebook/sam2.1-hiera-tiny"
 POSE_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
     "pose_landmarker_full/float16/1/pose_landmarker_full.task"
@@ -111,11 +112,11 @@ def segmentation_backend() -> str:
 
     if os.environ.get("CHARACTER_SWAP_SAM3_PATH"):
         return "sam3"
-    cached = try_to_load_from_cache(SAM_ID, "model.safetensors")
+    cached = try_to_load_from_cache(SAM3_ID, "model.safetensors")
     token = get_token()
     if isinstance(cached, str) or (token and _authorized_checkpoint(token, int(monotonic() // 45))):
         return "sam3"
-    return "maskrcnn"
+    return "sam2"
 
 
 @lru_cache(maxsize=1)
@@ -124,26 +125,35 @@ def _authorized_checkpoint(token, _interval):
     from huggingface_hub.errors import HfHubHTTPError
 
     try:
-        get_hf_file_metadata(hf_hub_url(SAM_ID, "config.json"), token=token, timeout=5)
+        get_hf_file_metadata(hf_hub_url(SAM3_ID, "config.json"), token=token, timeout=5)
     except HfHubHTTPError:
         return False
     return True
 
 
 @lru_cache(maxsize=1)
-def _sam(device: str):
+def _sam(device: str, backend: str):
     import torch
     from huggingface_hub.errors import GatedRepoError
-    from transformers import Sam3TrackerModel, Sam3TrackerProcessor
+    from transformers import (
+        Sam2Model,
+        Sam2Processor,
+        Sam3TrackerModel,
+        Sam3TrackerProcessor,
+    )
 
-    path = os.environ.get("CHARACTER_SWAP_SAM3_PATH", SAM_ID)
+    if backend == "sam3":
+        path = os.environ.get("CHARACTER_SWAP_SAM3_PATH", SAM3_ID)
+        processor_class, model_class = Sam3TrackerProcessor, Sam3TrackerModel
+    else:
+        path = SAM2_ID
+        processor_class, model_class = Sam2Processor, Sam2Model
     dtype = torch.float16 if device.startswith("cuda") else torch.float32
     try:
-        processor = Sam3TrackerProcessor.from_pretrained(path)
-        model = Sam3TrackerModel.from_pretrained(path, dtype=dtype, attn_implementation="sdpa")
+        processor = processor_class.from_pretrained(path)
+        model = model_class.from_pretrained(path, dtype=dtype, attn_implementation="sdpa")
     except (GatedRepoError, OSError) as error:
-        raise RuntimeError("SAM 3 权重加载失败。请确认 Hugging Face 账号已获 facebook/sam3 访问权限，"
-                           "或检查服务器上的本地权重路径。") from error
+        raise RuntimeError(f"分割模型权重加载失败：{path}。请检查模型访问权限及本地缓存。") from error
     return processor, model.to(device).eval()
 
 
@@ -156,17 +166,7 @@ def segment(rgb: np.ndarray, pose: Pose, visible: np.ndarray, device: str) -> np
     low = np.maximum(visible.min(axis=0) - pose.torso * 0.36, 0)
     high = np.minimum(visible.max(axis=0) + pose.torso * 0.36, (width - 1, height - 1))
     chest = (pose.midpoint("shoulder") * 0.6 + pose.midpoint("hip") * 0.4).tolist()
-    if segmentation_backend() != "sam3":
-        # 只用于无透明通道的角色素材。全图真人备用路径使用 Mask R-CNN。
-        seeds = np.full((height, width), cv2.GC_BGD, np.uint8)
-        left, top = low.astype(int)
-        right, bottom = high.astype(int)
-        seeds[top:bottom + 1, left:right + 1] = cv2.GC_PR_BGD
-        for joint in (chest, pose.xy["nose"]):
-            cv2.circle(seeds, tuple(np.rint(joint).astype(int)), max(2, round(pose.torso * .06)), cv2.GC_FGD, -1)
-        cv2.grabCut(rgb, seeds, None, np.zeros((1, 65)), np.zeros((1, 65)), 5, cv2.GC_INIT_WITH_MASK)
-        return (seeds == cv2.GC_FGD) | (seeds == cv2.GC_PR_FGD)
-    processor, model = _sam(device)
+    processor, model = _sam(device, segmentation_backend())
     inputs = processor(
         images=Image.fromarray(rgb), input_boxes=[[[*low.tolist(), *high.tolist()]]],
         input_points=[[[chest, pose.xy["nose"].tolist()]]], input_labels=[[[1, 1]]],

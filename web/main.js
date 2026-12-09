@@ -166,7 +166,7 @@ async function replacePhoto() {
   try {
     result = await request("/api/replace", { method: "POST", body: fields });
     const status = [`已替换 ${result.people} 人`];
-    status.push(result.segmenter === "sam3" ? "SAM 3 分割" : "Mask R-CNN 分割");
+    status.push(result.segmenter === "sam3" ? "SAM 3 分割" : "SAM 2.1 分割");
     if (result.fallback) status.push(`${result.fallback} 人沿用素材姿态`);
     status.push(`修补区 ${(100 * result.exposed_fraction).toFixed(2)}%`);
     byId("status").textContent = status.join(" · ");
