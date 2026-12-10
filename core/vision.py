@@ -111,12 +111,17 @@ def estimate_pose(rgb: np.ndarray) -> tuple[Pose, np.ndarray]:
 
 def segmentation_backend() -> str:
     from huggingface_hub import get_token, try_to_load_from_cache
+    from huggingface_hub.constants import HF_HUB_OFFLINE
 
     if os.environ.get("CHARACTER_SWAP_SAM3_PATH"):
         return "sam3"
     cached = try_to_load_from_cache(SAM3_ID, "model.safetensors")
+    if isinstance(cached, str):
+        return "sam3"
+    if HF_HUB_OFFLINE:
+        return "sam2"
     token = get_token()
-    if isinstance(cached, str) or (token and _authorized_checkpoint(token, int(monotonic() // 45))):
+    if token and _authorized_checkpoint(token, int(monotonic() // 45)):
         return "sam3"
     return "sam2"
 
