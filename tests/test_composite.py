@@ -11,11 +11,27 @@ from core.articulation import _lock_sole
 from core.characters import BUILTINS, character_preview, draw_character
 from core.composite import render_swap, stack_roles
 from core.materials import place_material, render_material
-from core.people import _foot_contacts, _merge_pose, find_people
+from core.people import (
+    Person,
+    _assign_accessory,
+    _foot_contacts,
+    _merge_pose,
+    find_people,
+)
 from core.vision import JOINTS, Pose
 
 
 class CompositeTests(unittest.TestCase):
+    def test_repair_does_not_copy_small_holes_from_the_old_clothes(self):
+        photo = np.full((52, 52, 3), 100, np.uint8)
+        person = np.zeros((52, 52), bool)
+        person[7:42, 7:42] = True
+        person[18:27, 18:27] = False
+        role = np.zeros((52, 52, 4), np.uint8)
+        result = render_swap(photo, person, role, margin=2, repair=lambda rgb, _: np.full_like(rgb, 160))
+        self.assertEqual(int(result.repaired[21, 21, 0]), 160)
+        self.assertEqual(int(result.repaired[2, 2, 0]), 100)
+
     def test_combine_people_repairs_both_masks_and_layers_nearer_on_top(self):
         photo = np.full((28, 28, 3), 100, np.uint8)
         far = np.zeros((28, 28, 4), np.uint8)
@@ -70,6 +86,27 @@ class CompositeTests(unittest.TestCase):
 
 
 class MaterialTests(unittest.TestCase):
+    def test_static_pose_uses_a_smaller_footprint_on_one_support_foot(self):
+        rgba = np.zeros((102, 102, 4), np.uint8)
+        rgba[5:80, 32:70] = [230, 160, 32, 255]
+        rgba[79:97, 13:32] = [230, 160, 32, 255]
+        rgba[79:97, 70:89] = [230, 160, 32, 255]
+        height, width = 170, 190
+        person = np.zeros((height, width), bool)
+        person[16:141, 83:112] = True
+        xy = {"left_hip": np.array([92., 80.]), "right_hip": np.array([105., 80.])}
+        current = place_material(rgba, person, Pose(xy, {}))
+        with_contact = {**xy, "left_contact": np.array([96., 140.])}
+        fitted = place_material(rgba, person, Pose(with_contact, {}))
+        ys, xs = np.nonzero(fitted[:, :, 3] > 200)
+        _, original_x = np.nonzero(current[:, :, 3] > 200)
+        self.assertLess(np.ptp(xs), .8 * np.ptp(original_x))
+        self.assertAlmostEqual(float(ys.max()), 140., delta=1.5)
+        two_feet = {**xy, "left_contact": np.array([39., 123.]), "right_contact": np.array([150., 140.])}
+        fitted = place_material(rgba, person, Pose(two_feet, {}))
+        _, two_feet_x = np.nonzero(fitted[:, :, 3] > 200)
+        self.assertAlmostEqual(float(np.ptp(two_feet_x)), float(np.ptp(original_x)), delta=2.)
+
     def test_builtin_previews_load(self):
         for role in BUILTINS:
             self.assertEqual(character_preview(role).size, (240, 258))
@@ -129,6 +166,19 @@ class MaterialTests(unittest.TestCase):
 
 
 class PeopleTests(unittest.TestCase):
+    def test_accessory_must_touch_the_person_before_being_removed(self):
+        mask = np.zeros((100, 100), bool)
+        mask[12:85, 22:49] = True
+        people = [Person((22, 12, 49, 85), mask, None)]
+        bag = np.zeros_like(mask)
+        bag[40:56, 63:77] = True
+        _assign_accessory(people, bag, (63, 40, 77, 56))
+        self.assertIsNone(people[0].worn)
+        bag[:, :] = False
+        bag[40:56, 45:59] = True
+        _assign_accessory(people, bag, (45, 40, 59, 56))
+        self.assertTrue(people[0].removal[45, 57])
+
     def test_wholebody_recovers_rear_orientation_when_reference_swaps_sides(self):
         coordinates = [
             (50, 15), (30, 30), (70, 30), (25, 45), (75, 45), (22, 56), (78, 56),
@@ -175,7 +225,7 @@ class PeopleTests(unittest.TestCase):
         boxes = [(12, 15, 34, 58), (56, 8, 72, 44), (12, 15, 34, 58)]
         with (
             patch("core.people.segmentation_backend", return_value="sam3"),
-            patch("core.people._boxes", return_value=boxes),
+            patch("core.people._boxes", return_value=(boxes, [])),
             patch("core.people._mask_prompts", return_value=(near, far, near)),
             patch("core.people._local_pose", return_value=None),
         ):

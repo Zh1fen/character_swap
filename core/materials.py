@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from .articulation import Rig, build_rig, render_rig
+from .composite import paint_contact_shadow
 from .vision import JOINTS, ROOT, Pose, estimate_pose, image_array, segment
 
 ROLES = ROOT / "roles"
@@ -85,10 +86,28 @@ def load_rig(path: Path, rgba: np.ndarray, pose: Pose) -> Rig:
     return build_rig(rgba, pose, _rig_settings(path))
 
 
+def _artwork_soles(alpha: np.ndarray, bottom: int, span: int) -> list[np.ndarray]:
+    """从素材底部的连续不透明区域取接地点，忽略单像素的透明边缘。"""
+    depth = max(3, round(span * .042))
+    y0 = max(0, bottom - depth)
+    foot_y, foot_x = np.nonzero(alpha[y0:bottom + 1] > 140)
+    if not len(foot_x):
+        return []
+    columns = np.unique(foot_x)
+    groups = np.split(columns, np.flatnonzero(np.diff(columns) > max(2., span * .018)) + 1)
+    soles = []
+    for group in groups:
+        if len(group) < max(3., span * .03):
+            continue
+        section = (foot_x >= group[0]) & (foot_x <= group[-1])
+        soles.append(np.array([np.median(foot_x[section]), np.percentile(foot_y[section], 95.) + y0]))
+    return soles
+
+
 def place_material(
     rgba: np.ndarray, person: np.ndarray, target: Pose | None, *, width_cap: float | None = None,
 ) -> np.ndarray:
-    """对整张素材等比缩放，以原人物髋部和脚底为放置参考。"""
+    """保持素材姿态，用同一个等比变换匹配人物位置和支撑面。"""
     height, width = person.shape
     body_y, body_x = np.nonzero(person)
     art_y, art_x = np.nonzero(rgba[:, :, 3] > 32)
@@ -101,15 +120,40 @@ def place_material(
     art_left, art_right = int(art_x.min()), int(art_x.max())
     art_top, art_bottom = int(art_y.min()), int(art_y.max())
     art_width, art_height = art_right - art_left + 1, art_bottom - art_top + 1
+    soles = _artwork_soles(rgba[:, :, 3], art_bottom, art_height)
+    contacts = [target.xy[key] for key in ("left_contact", "right_contact")
+                if target is not None and key in target.xy]
     max_width = width * .96 if width_cap is None else min(width * .96, width_cap)
     scale = float(min((bottom - top + 1) / art_height, max_width / art_width))
-    center_x = float(np.clip(hip_x, art_width * scale / 2, width - art_width * scale / 2))
-    dx = center_x - (art_left + art_right) * scale / 2
+    art_center = (art_left + art_right) / 2
+    dx = hip_x - art_center * scale
+    if contacts and soles:
+        stature = bottom - top + 1
+        ground = max(contacts, key=lambda point: point[1])
+        # 透视下前后两只脚有纵向落差，仍可用它们的横向跨度估计支撑面积。
+        contact_x = np.array(contacts)[:, 0]
+        spread = float(np.ptp(contact_x))
+        soles_x = np.array(soles)[:, 0]
+        artwork_spread = float(np.ptp(soles_x))
+        if artwork_spread > 1:
+            # 单脚支撑或两脚靠近时，限制素材站距，免得另一只脚跨出支撑面。
+            standing_room = max(stature * .34, spread * 1.25)
+            scale = min(scale, standing_room / artwork_spread)
+        support_x = float(np.mean(contact_x))
+        anchor = np.clip(support_x, hip_x - stature * .14, hip_x + stature * .14)
+        dx = (.20 * hip_x + .80 * anchor) - (.20 * art_center + .80 * np.mean(soles_x)) * scale
+        foot_y = float(np.clip(ground[1], foot_y - stature * .08, min(height - 1., foot_y + stature * .035)))
+    dx = float(np.clip(dx, -art_left * scale, max(-art_left * scale, width - 1 - art_right * scale)))
     dy = foot_y - art_bottom * scale
     matrix = np.array([[scale, 0, dx], [0, scale, dy]], dtype=np.float32)
     alpha = rgba[:, :, 3:4].astype(np.float32) / 255
     premultiplied = np.concatenate((rgba[:, :, :3] / 255 * alpha, alpha), axis=2).astype(np.float32)
     layer = cv2.warpAffine(premultiplied, matrix, (width, height))
+    if contacts and soles:
+        base = np.zeros_like(layer)
+        for point in soles:
+            paint_contact_shadow(base, point * scale + (dx, dy), art_height * scale * .34)
+        layer += base * (1 - layer[:, :, 3:4])
     layer[:, :, :3] /= np.maximum(layer[:, :, 3:4], 1e-6)
     return np.uint8(np.rint(layer.clip(0, 1) * 255))
 

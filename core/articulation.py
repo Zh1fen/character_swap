@@ -6,6 +6,7 @@ from itertools import pairwise
 import cv2
 import numpy as np
 
+from .composite import paint_contact_shadow
 from .vision import Pose
 
 ARMS = ("shoulder", "elbow", "wrist")
@@ -18,6 +19,7 @@ class Rig:
     torso: np.ndarray
     pose: Pose
     textures: dict
+    radii: dict
     terminals: dict
     facing: int
     rear_torso: np.ndarray | None = None
@@ -185,7 +187,7 @@ def build_rig(rgba: np.ndarray, pose: Pose, profile: dict | None = None) -> Rig:
         body = _restore_torso(rgba, mask, profile, scale)
     body[:, :, 3] = cv2.multiply(body[:, :, 3], cv2.GaussianBlur(mask, (5, 5), .9), scale=1 / 255)
 
-    textures, terminals = {}, {}
+    textures, radii, terminals = {}, {}, {}
     for side in SIDES:
         for chain in (ARMS, LEGS):
             key = f"{side}_{chain[0]}"
@@ -200,11 +202,13 @@ def build_rig(rgba: np.ndarray, pose: Pose, profile: dict | None = None) -> Rig:
                 sections = np.array(profile["texture"][key]) * [*scale, scale.mean()]
                 start, tip, polygon = (np.array(part) * scale for part in profile["ends"][key])
             textures[key] = _texture(rgba, sections, max(2, round(pose.torso * .045)))
+            radii[key] = sections[:, 2] / pose.torso
             terminal = _terminal(rgba, (start, tip, polygon), pose.torso)
             if terminal is not None:
                 terminals[key] = terminal
     rear = _rear_surface(body, pose, profile, scale) if profile is not None and profile.get("rear_view") else None
-    return Rig(_premultiply(body), pose, textures, terminals, 0 if profile is None else profile.get("facing", 0), rear)
+    return Rig(_premultiply(body), pose, textures, radii, terminals,
+               0 if profile is None else profile.get("facing", 0), rear)
 
 
 def _over(canvas, layer):
@@ -256,20 +260,6 @@ def _body_layer(rig, target, size, mirror, scale):
         point = along - np.dot(shift, source_down) * weight
     return cv2.remap(plate, (sx - shift[0] * weight).astype(np.float32),
                      (sy - shift[1] * weight).astype(np.float32), cv2.INTER_LINEAR)
-
-
-def _shadow(canvas, contact, torso):
-    height, width = canvas.shape[:2]
-    if not (0 <= contact[0] < width and 0 <= contact[1] < height):
-        return
-    x, y = np.rint(contact).astype(int)
-    wide, thin = max(2., torso * .13), max(1., torso * .026)
-    x0, x1 = max(0, x - round(3 * wide)), min(width, x + round(3 * wide) + 1)
-    y0, y1 = max(0, y - round(3 * thin)), min(height, y + round(3 * thin) + 1)
-    yy, xx = np.mgrid[y0:y1, x0:x1]
-    opacity = .23 * np.exp(-.5 * (((xx - x) / wide)**2 + ((yy - y) / thin)**2))
-    tint = np.array([.12, .10, .085, 1.], np.float32)
-    _over(canvas[y0:y1, x0:x1], np.float32(opacity[:, :, None] * tint))
 
 
 def _lock_sole(layer, contact, torso):
@@ -335,7 +325,10 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
         art_side = SIDES[1 - SIDES.index(side)] if mirror else side
         key = f"{art_side}_{chain[0]}"
         joints = np.array([target.xy[f"{side}_{joint}"] for joint in chain], dtype=np.float32)
-        widths = target.torso * np.array([.15, .114, .063] if chain == ARMS else [.207, .145, .066])
+        preset = np.array([.15, .114, .063] if chain == ARMS else [.207, .145, .066])
+        # 素材截面决定粗细比例，混入解剖先验，限制遮挡处标注偏窄时的断缝。
+        material = np.clip(rig.radii[key], preset * .55, preset * 1.40)
+        widths = target.torso * (.55 * preset + .45 * material)
         texture = rig.textures[key][:, ::-1] if mirror else rig.textures[key]
         layer = None
         if key in rig.terminals:
@@ -354,6 +347,7 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
             else:
                 toe = target.xy.get(f"{side}_toe")
                 heel = target.xy.get(f"{side}_heel", end)
+                grounded = f"{side}_contact" in target.xy
                 default = np.array([-.17 if side == "right" else .17, .12]) * target.torso
                 direction = toe - heel if toe is not None else default
                 length = float(np.linalg.norm(toe - end)) if toe is not None else 0
@@ -364,6 +358,13 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                         lateral = direction[0] if abs(direction[0]) > .025 * target.torso else default[0]
                         direction = np.array([lateral, np.clip(direction[1], -abs(lateral), abs(lateral))])
                         end = end + [0, np.clip((toe[1] - end[1]) * .35, 0, .045 * target.torso)]
+                    if grounded:
+                        # 支撑脚的透视投影可以变短，但鞋掌不随关键点噪声竖起来。
+                        stride = direction[0]
+                        if abs(stride) < .045 * target.torso:
+                            stride = default[0]
+                        slope = abs(stride) * .58
+                        direction = np.array([stride, np.clip(direction[1], -slope, slope)])
                 else:
                     direction = default
             if np.linalg.norm(direction) < target.torso * .035:
@@ -381,7 +382,7 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     for side in SIDES:
         contact = target.xy.get(f"{side}_contact")
         if contact is not None:
-            _shadow(canvas, contact, target.torso)
+            paint_contact_shadow(canvas, contact, target.torso)
     for side in (far, near):
         limb(side, LEGS)
     forward = [side for side in (far, near)

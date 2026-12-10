@@ -51,7 +51,7 @@ def replace_people(
     backend = segmentation_backend()
     if previous is None or previous.fingerprint != fingerprint or previous.segmenter != backend:
         people, detected = find_people(rgb, device, backend=backend)
-        previous = Analysis(fingerprint, people, detected, np.logical_or.reduce([p.mask for p in people]), backend)
+        previous = Analysis(fingerprint, people, detected, np.logical_or.reduce([p.removal for p in people]), backend)
 
     def restore(src, removal):
         nonlocal previous

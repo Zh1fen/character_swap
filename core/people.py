@@ -26,10 +26,15 @@ class Person:
     box: tuple[int, int, int, int]
     mask: np.ndarray
     pose: Pose | None
+    worn: np.ndarray | None = None
 
     @property
     def ground(self) -> int:
         return self.box[3]
+
+    @property
+    def removal(self) -> np.ndarray:
+        return self.mask if self.worn is None else self.mask | self.worn
 
 
 @lru_cache(maxsize=1)
@@ -40,23 +45,33 @@ def _detector(device: str):
     )
 
     weights = FasterRCNN_MobileNet_V3_Large_FPN_Weights.DEFAULT
-    model = fasterrcnn_mobilenet_v3_large_fpn(weights=weights, box_score_thresh=.38).to(device).eval()
-    return weights.transforms(), model, weights.meta["categories"].index("person")
+    model = fasterrcnn_mobilenet_v3_large_fpn(weights=weights, box_score_thresh=.16).to(device).eval()
+    categories = weights.meta["categories"]
+    labels = {name: categories.index(name) for name in ("person", "backpack", "handbag")}
+    return weights.transforms(), model, labels
 
 
-def _boxes(rgb: np.ndarray, device: str) -> list[tuple[int, int, int, int]]:
+def _boxes(rgb: np.ndarray, device: str):
     import torch
 
-    transform, model, label = _detector(device)
+    transform, model, ids = _detector(device)
     with torch.inference_mode():
         prediction = model([transform(Image.fromarray(rgb)).to(device)])[0]
-    rects = prediction["boxes"][prediction["labels"] == label].cpu().numpy()
+    labels, scores = prediction["labels"], prediction["scores"]
+    selected = (((labels == ids["person"]) | (labels == ids["backpack"])) & (scores >= .38))
+    selected |= (labels == ids["handbag"]) & (scores >= .16)
+    rects = prediction["boxes"][selected].cpu().numpy()
+    labels = prediction["labels"][selected].cpu().numpy()
     height, width = rgb.shape[:2]
-    boxes = []
-    for x0, y0, x1, y1 in rects:
+    boxes, accessories = [], []
+    for (x0, y0, x1, y1), label in zip(rects, labels, strict=True):
         left, top = max(0, int(x0)), max(0, int(y0))
         right, bottom = min(width, int(np.ceil(x1))), min(height, int(np.ceil(y1)))
         if right - left >= 9 and bottom - top >= 13:
+            box = (left, top, right, bottom)
+            if label != ids["person"]:
+                accessories.append(box)
+                continue
             area = (right - left) * (bottom - top)
             # 高置信度的大框完全包含的小框通常是同一人的局部。
             if any(
@@ -65,8 +80,8 @@ def _boxes(rgb: np.ndarray, device: str) -> list[tuple[int, int, int, int]]:
                 for l, t, r, b in boxes
             ):
                 continue
-            boxes.append((left, top, right, bottom))
-    return boxes
+            boxes.append(box)
+    return boxes, accessories
 
 
 def _mask_prompts(rgb, boxes, device, backend):
@@ -225,18 +240,92 @@ def _cover_extremities(mask, pose):
     return extension.astype(bool)
 
 
+def _assign_accessory(people, mask, box):
+    """只有和原人物轮廓相接的随身包，才随真人一起清除。"""
+    left, top, right, bottom = _pad_box(box, mask.shape, .09)
+    bag = np.zeros(mask.shape, bool)
+    bag[top:bottom, left:right] = mask[top:bottom, left:right]
+    pixels = np.count_nonzero(bag)
+    if pixels < max(16, (right - left) * (bottom - top) * .09):
+        return
+    center_y = (box[1] + box[3]) / 2
+    best, wearer = .13, None
+    for index, person in enumerate(people):
+        person_height = person.box[3] - person.box[1]
+        if not person.box[1] + .14 * person_height <= center_y <= person.box[1] + .65 * person_height:
+            continue
+        radius = max(3, round(person_height * .032))
+        near_body = cv2.dilate(person.mask.astype(np.uint8), cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1),
+        )).astype(bool)
+        score = np.count_nonzero(bag & near_body) / pixels
+        if score > best:
+            best, wearer = score, index
+    if wearer is not None:
+        person = people[wearer]
+        people[wearer] = replace(person, worn=bag if person.worn is None else person.worn | bag)
+
+
+def _raised_foot_prompts(people, shape):
+    height, width = shape
+    for index, person in enumerate(people):
+        pose = person.pose
+        if pose is None:
+            continue
+        for side, other in (("left", "right"), ("right", "left")):
+            ankle = pose.xy[f"{side}_ankle"]
+            knee = pose.xy[f"{side}_knee"]
+            if pose.xy[f"{other}_ankle"][1] - ankle[1] <= .40 * pose.torso or ankle[1] >= knee[1]:
+                continue
+            toe, heel = pose.xy.get(f"{side}_toe"), pose.xy.get(f"{side}_heel")
+            if toe is None or heel is None or abs(toe[0] - ankle[0]) < .04 * pose.torso:
+                continue
+            direction = np.sign(toe[0] - ankle[0])
+            edges = ankle[0] + np.array([-.14, .62]) * direction * pose.torso
+            top = min(heel[1], ankle[1] - .38 * pose.torso)
+            bottom = ankle[1] + .24 * pose.torso
+            box = np.rint([edges.min(), top, edges.max(), bottom]).astype(int)
+            box = np.clip(box, 0, [width, height, width, height])
+            if box[2] - box[0] >= 10 and box[3] - box[1] >= 10:
+                yield index, box.tolist(), heel
+
+
+def _refine_raised_feet(people, rgb, device, backend):
+    prompts = list(_raised_foot_prompts(people, rgb.shape[:2]))
+    if not prompts:
+        return
+    masks = _mask_prompts(rgb, [box for _, box, _ in prompts], device, backend)
+    for (index, (x0, y0, x1, y1), heel), mask in zip(prompts, masks, strict=True):
+        person = people[index]
+        shoe = mask[y0:y1, x0:x1]
+        area = np.count_nonzero(shoe)
+        if not 12 <= area <= .24 * person.pose.torso ** 2:
+            continue
+        current = person.mask[y0:y1, x0:x1]
+        hx, hy = np.rint(heel - (x0, y0)).astype(int)
+        if not (0 <= hx < shoe.shape[1] and 0 <= hy < shoe.shape[0] and shoe[hy, hx]):
+            continue
+        if np.count_nonzero(shoe & current) < .11 * area:
+            continue
+        expanded = person.mask.copy()
+        expanded[y0:y1, x0:x1] |= shoe
+        people[index] = replace(person, mask=expanded)
+
+
 def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None) -> tuple[tuple[Person, ...], int]:
     import torch
 
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    boxes = _boxes(rgb, device)
+    boxes, accessories = _boxes(rgb, device)
     if not boxes:
         raise ValueError("没有找到可替换的人物。")
-    masks = _mask_prompts(rgb, boxes, device, backend or segmentation_backend())
+    backend = backend or segmentation_backend()
+    masks = iter(_mask_prompts(rgb, boxes + accessories, device, backend))
 
     people = []
-    for box, mask in zip(boxes, masks, strict=True):
+    for box in boxes:
+        mask = next(masks)
         left, top, right, bottom = _pad_box(box, mask.shape, .08)
         scoped = np.zeros(mask.shape, dtype=bool)
         scoped[top:bottom, left:right] = mask[top:bottom, left:right]
@@ -256,6 +345,9 @@ def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None) -> 
             people.append(Person(box, scoped, _local_pose(rgb, scoped, box)))
     if not people:
         raise ValueError("检测到人物，但没有得到可用的分割轮廓。")
+    for box, mask in zip(accessories, masks, strict=True):
+        _assign_accessory(people, mask, box)
+    _refine_raised_feet(people, rgb, device, backend)
     people = [
         replace(person, pose=_foot_contacts(person.pose, person.mask),
                 mask=_cover_extremities(person.mask, person.pose))
@@ -267,10 +359,10 @@ def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None) -> 
 def inspect_people(rgb: np.ndarray, people: tuple[Person, ...]) -> np.ndarray:
     if len(people) == 1:
         person = people[0]
-        return inspect_pose(rgb, person.mask, person.pose)
+        return inspect_pose(rgb, person.removal, person.pose)
     preview = rgb
     for index, person in enumerate(people, start=1):
-        preview = inspect_pose(preview, person.mask, person.pose)
+        preview = inspect_pose(preview, person.removal, person.pose)
         x, y, _, _ = person.box
         position = (x + 2, max(17, y + 15))
         cv2.putText(preview, str(index), position, cv2.FONT_HERSHEY_SIMPLEX, .55, (38, 46, 42), 4, cv2.LINE_AA)
