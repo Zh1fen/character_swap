@@ -32,6 +32,24 @@ EXAMPLES = {
         "source": "https://commons.wikimedia.org/wiki/File:A_group_of_friends_on_a_casual_hike.jpg",
         "license": "https://creativecommons.org/publicdomain/zero/1.0/",
     },
+    "parkour-four": {
+        "name": "四人跑酷",
+        "credit": "Arber57 · 公有领域",
+        "source": "https://commons.wikimedia.org/wiki/File:Four_guys_doing_Parkour_(2008).jpg",
+        "license": "https://creativecommons.org/publicdomain/mark/1.0/",
+    },
+    "street-dance": {
+        "name": "街舞定格",
+        "credit": "Ngumenawesamson · CC BY-SA 4.0",
+        "source": "https://commons.wikimedia.org/wiki/File:Dance_group1.jpg",
+        "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+    },
+    "stage-dance": {
+        "name": "舞台群舞",
+        "credit": "Jim Lamberson (Lambtron) · 公有领域",
+        "source": "https://commons.wikimedia.org/wiki/File:CompetitiveDanceGroup.jpg",
+        "license": "https://creativecommons.org/publicdomain/mark/1.0/",
+    },
     "beach-warrior": {
         "name": "海边战士式",
         "credit": "Lilianwhite · CC BY 4.0",
