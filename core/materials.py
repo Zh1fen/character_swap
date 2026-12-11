@@ -105,7 +105,8 @@ def _artwork_soles(alpha: np.ndarray, bottom: int, span: int) -> list[np.ndarray
 
 
 def place_material(
-    rgba: np.ndarray, person: np.ndarray, target: Pose | None, *, width_cap: float | None = None,
+    rgba: np.ndarray, person: np.ndarray, target: Pose | None, *,
+    width_cap: float | None = None, floor: float | None = None,
 ) -> np.ndarray:
     """保持素材姿态，用同一个等比变换匹配人物位置和支撑面。"""
     height, width = person.shape
@@ -121,10 +122,15 @@ def place_material(
     art_top, art_bottom = int(art_y.min()), int(art_y.max())
     art_width, art_height = art_right - art_left + 1, art_bottom - art_top + 1
     soles = _artwork_soles(rgba[:, :, 3], art_bottom, art_height)
-    contacts = [target.xy[key] for key in ("left_contact", "right_contact")
+    inverted = target is not None and {"left_shoulder", "right_shoulder"} <= target.xy.keys() and target.inverted
+    support = ("left_hand_contact", "right_hand_contact") if inverted else ("left_contact", "right_contact")
+    contacts = [target.xy[key] for key in support
                 if target is not None and key in target.xy]
     max_width = width * .96 if width_cap is None else min(width * .96, width_cap)
-    scale = float(min((bottom - top + 1) / art_height, max_width / art_width))
+    height_guess = bottom - top + 1
+    if floor is not None:
+        height_guess += max(0., floor - bottom) * .40
+    scale = float(min(height_guess / art_height, max_width / art_width))
     art_center = (art_left + art_right) / 2
     dx = hip_x - art_center * scale
     if contacts and soles:
@@ -137,19 +143,21 @@ def place_material(
         artwork_spread = float(np.ptp(soles_x))
         if artwork_spread > 1:
             # 单脚支撑或两脚靠近时，限制素材站距，免得另一只脚跨出支撑面。
-            standing_room = max(stature * .34, spread * 1.25)
+            standing_room = max(stature * .34, spread * (.70 if inverted else 1.25))
             scale = min(scale, standing_room / artwork_spread)
         support_x = float(np.mean(contact_x))
         anchor = np.clip(support_x, hip_x - stature * .14, hip_x + stature * .14)
         dx = (.20 * hip_x + .80 * anchor) - (.20 * art_center + .80 * np.mean(soles_x)) * scale
         foot_y = float(np.clip(ground[1], foot_y - stature * .08, min(height - 1., foot_y + stature * .035)))
+    if floor is not None:
+        foot_y = floor
     dx = float(np.clip(dx, -art_left * scale, max(-art_left * scale, width - 1 - art_right * scale)))
     dy = foot_y - art_bottom * scale
     matrix = np.array([[scale, 0, dx], [0, scale, dy]], dtype=np.float32)
     alpha = rgba[:, :, 3:4].astype(np.float32) / 255
     premultiplied = np.concatenate((rgba[:, :, :3] / 255 * alpha, alpha), axis=2).astype(np.float32)
     layer = cv2.warpAffine(premultiplied, matrix, (width, height))
-    if contacts and soles:
+    if contacts and soles and floor is None:
         base = np.zeros_like(layer)
         for point in soles:
             paint_contact_shadow(base, point * scale + (dx, dy), art_height * scale * .34)

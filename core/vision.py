@@ -57,6 +57,10 @@ class Pose:
     def torso(self) -> float:
         return float(np.linalg.norm(self.midpoint("shoulder") - self.midpoint("hip")))
 
+    @property
+    def inverted(self) -> bool:
+        return bool(self.midpoint("shoulder")[1] - self.midpoint("hip")[1] > .58 * self.torso)
+
 
 def image_array(image: Image.Image, mode: str = "RGB", long_side: int = 1100) -> np.ndarray:
     photo = ImageOps.exif_transpose(image).convert(mode)

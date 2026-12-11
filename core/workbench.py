@@ -11,6 +11,7 @@ from PIL import Image
 from .articulation import render_rig
 from .characters import BUILTINS, character_sprite, draw_character
 from .composite import render_swap, stack_roles
+from .crowd import complete_crowd_mask, occluded_floor
 from .inpainting import inpaint_background
 from .materials import load_material, load_rig, place_material, role_files
 from .people import Person, find_people, inspect_people
@@ -51,7 +52,9 @@ def replace_people(
     backend = segmentation_backend()
     if previous is None or previous.fingerprint != fingerprint or previous.segmenter != backend:
         people, detected = find_people(rgb, device, backend=backend)
-        previous = Analysis(fingerprint, people, detected, np.logical_or.reduce([p.removal for p in people]), backend)
+        removal = np.logical_or.reduce([p.removal for p in people])
+        removal = complete_crowd_mask(rgb, people, removal, device, backend)
+        previous = Analysis(fingerprint, people, detected, removal, backend)
 
     def restore(src, removal):
         nonlocal previous
@@ -76,8 +79,10 @@ def replace_people(
 
     def render_layer(person):
         if not follow or person.pose is None:
-            width_cap = 1.55 * (person.box[2] - person.box[0]) if len(previous.people) > 1 else None
-            return place_material(artwork, person.mask, person.pose, width_cap=width_cap)
+            floor = occluded_floor(person, previous.people, rgb.shape[:2])
+            width_cap = (1.85 if floor is not None else 1.55) * (person.box[2] - person.box[0])
+            return place_material(artwork, person.mask, person.pose,
+                                  width_cap=width_cap if len(previous.people) > 1 else None, floor=floor)
         if builtin:
             return draw_character(person.pose, dimensions, role_name)
         return render_rig(rig, person.pose, dimensions)
@@ -87,13 +92,17 @@ def replace_people(
     result = render_swap(
         rgb, previous.mask, material, margin=margin, repair=restore if quality else None,
     )
+    preview = inspect_people(rgb, previous.people)
+    instances = np.logical_or.reduce([p.removal for p in previous.people])
+    added = previous.mask & ~instances
+    preview[added] = np.uint8(preview[added] * .55 + np.array([245, 166, 72]) * .45)
     count = len(previous.people)
     return previous, Replacement(
         images={
             "original": rgb,
             "result": result.repaired,
             "direct": result.direct,
-            "pose": inspect_people(rgb, previous.people),
+            "pose": preview,
             "mask": np.uint8(result.exposed) * 255,
         },
         people=count,

@@ -262,8 +262,8 @@ def _body_layer(rig, target, size, mirror, scale):
                      (sy - shift[1] * weight).astype(np.float32), cv2.INTER_LINEAR)
 
 
-def _lock_sole(layer, contact, torso):
-    """把角色脚掌最低的一小段贴到照片里的脚底接触位置。"""
+def _lock_contact(layer, contact, torso):
+    """把渲染部件的支撑边对齐到照片里的接触位置。"""
     yy, xx = np.nonzero(layer[:, :, 3] > .45)
     if not len(yy):
         return layer, np.zeros(2)
@@ -336,6 +336,8 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
             end = joints[-1]
             length_scale = None
             scale = float(np.clip(target.torso / unit, .04, 6)) * (.85 if chain == LEGS else 1)
+            contact_key = f"{side}_contact" if chain == LEGS else f"{side}_hand_contact"
+            contact = target.xy.get(contact_key)
             if chain == ARMS:
                 direction = target.xy.get(f"{side}_palm", end + joints[-1] - joints[-2]) - end
                 fingertip = target.xy.get(f"{side}_fingertip")
@@ -344,6 +346,11 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                     if .07 * target.torso <= length <= .36 * target.torso:
                         direction = (fingertip - end) * .7 + direction * .3
                         length_scale = np.clip(length / max(np.linalg.norm(tip - start), 1), scale * .65, scale * 1.30)
+                if contact is not None:
+                    outward = np.sign(end[0] - target.midpoint("shoulder")[0])
+                    spread = direction[0] if abs(direction[0]) >= .03 * target.torso else .12 * target.torso * outward
+                    slope = abs(spread) * .45
+                    direction = np.array([spread, np.clip(direction[1], -slope, slope)])
             else:
                 toe = target.xy.get(f"{side}_toe")
                 heel = target.xy.get(f"{side}_heel", end)
@@ -371,8 +378,8 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                 direction = joints[-1] - joints[-2] if chain == ARMS else down
             layer = _affine(sprite, start, tip, end, end + direction, scale, size,
                             mirror=mirror, length_scale=length_scale)
-            if chain == LEGS and f"{side}_contact" in target.xy:
-                layer, shift = _lock_sole(layer, target.xy[f"{side}_contact"], target.torso)
+            if contact is not None:
+                layer, shift = _lock_contact(layer, contact, target.torso)
                 joints[-1] += shift
         _limb(canvas, joints, np.maximum(widths, 1.25), texture, fade_root=front)
         if layer is not None:
@@ -383,6 +390,9 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
         contact = target.xy.get(f"{side}_contact")
         if contact is not None:
             paint_contact_shadow(canvas, contact, target.torso)
+        hand = target.xy.get(f"{side}_hand_contact")
+        if hand is not None:
+            paint_contact_shadow(canvas, hand, target.torso * .60)
     for side in (far, near):
         limb(side, LEGS)
     forward = [side for side in (far, near)

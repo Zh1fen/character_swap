@@ -190,6 +190,8 @@ def _local_pose(rgb: np.ndarray, mask: np.ndarray, box: tuple[int, int, int, int
 def _foot_contacts(pose, mask):
     if pose is None:
         return None
+    if pose.inverted:
+        return _hand_contacts(pose, mask)
     points = dict(pose.xy)
     height, width = mask.shape
     for side, other in (("left", "right"), ("right", "left")):
@@ -216,6 +218,38 @@ def _foot_contacts(pose, mask):
                 if sole.any():
                     center[0] = np.median(xx[sole] + x0)
         points[f"{side}_contact"] = np.array([center[0], ground])
+    return replace(pose, xy=points)
+
+
+def _hand_contacts(pose, mask):
+    """倒立时找手掌下沿，供接地和静态角色的摆放使用。"""
+    points = dict(pose.xy)
+    height, width = mask.shape
+    for side in ("left", "right"):
+        wrist = points[f"{side}_wrist"]
+        palm = points.get(f"{side}_palm", points.get(f"{side}_fingertip"))
+        if palm is None or wrist[1] < pose.midpoint("shoulder")[1] + .18 * pose.torso:
+            continue
+        finger = points.get(f"{side}_fingertip", palm)
+        tip = palm * .45 + finger * .55
+        part = np.vstack((wrist, tip))
+        radius = max(3, round(pose.torso * .13))
+        low = np.maximum(np.floor(part.min(axis=0) - radius), 0).astype(int)
+        high = np.minimum(np.ceil(part.max(axis=0) + radius), (width, height)).astype(int)
+        x0, y0 = low
+        x1, y1 = high
+        yy, xx = np.nonzero(mask[y0:y1, x0:x1])
+        if not len(yy):
+            continue
+        yy, xx = yy + y0, xx + x0
+        near = np.abs(xx - tip[0]) <= radius
+        if np.count_nonzero(near) < 5:
+            continue
+        ground = float(np.percentile(yy[near], 94))
+        if ground < wrist[1] or ground > tip[1] + radius:
+            continue
+        edge = near & (yy >= ground - max(2., .025 * pose.torso))
+        points[f"{side}_hand_contact"] = np.array([np.median(xx[edge]), ground])
     return replace(pose, xy=points)
 
 

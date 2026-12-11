@@ -7,9 +7,10 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from core.articulation import _lock_sole
+from core.articulation import _lock_contact
 from core.characters import BUILTINS, character_preview, draw_character
 from core.composite import render_swap, stack_roles
+from core.crowd import _merge_semantic, occluded_floor
 from core.materials import place_material, render_material
 from core.people import (
     Person,
@@ -166,6 +167,43 @@ class MaterialTests(unittest.TestCase):
 
 
 class PeopleTests(unittest.TestCase):
+    def test_semantic_cleanup_only_extends_a_known_person(self):
+        mask = np.zeros((50, 50), bool)
+        mask[18:36, 17:28] = True
+        probability = np.zeros(mask.shape, np.float32)
+        probability[15:37, 16:30] = .9
+        probability[18:24, 31:34] = .9
+        result = _merge_semantic(mask, probability, reach=6)
+        self.assertTrue(result[16, 19])
+        self.assertFalse(result[20, 31])
+        self.assertTrue(result[mask].all())
+
+    def test_hidden_ground_requires_overlapping_person_with_observed_support(self):
+        mask = np.zeros((120, 120), bool)
+        behind = Person((40, 20, 66, 77), mask, None)
+        front = Person((44, 62, 71, 114), mask, Pose({"left_contact": np.array([54., 111.])}, {}))
+        self.assertGreater(occluded_floor(behind, (behind, front), mask.shape), 100.)
+        alone = Person((83, 61, 112, 114), mask, front.pose)
+        self.assertIsNone(occluded_floor(behind, (behind, alone), mask.shape))
+
+    def test_inverted_pose_uses_palms_for_support(self):
+        xy = {name: np.array([60., 35.]) for name in JOINTS}
+        xy.update({name: np.array(value) for name, value in {
+            "left_shoulder": (32., 78.), "right_shoulder": (75., 78.),
+            "left_hip": (42., 34.), "right_hip": (60., 34.),
+            "left_wrist": (22., 106.), "right_wrist": (88., 106.),
+            "left_palm": (20., 114.), "right_palm": (90., 114.),
+            "left_heel": (52., 16.), "left_toe": (57., 10.),
+        }.items()})
+        mask = np.zeros((125, 120), bool)
+        mask[106:120, 15:27] = True
+        mask[106:120, 84:96] = True
+        marked = _foot_contacts(Pose(xy, {}), mask)
+        self.assertNotIn("left_contact", marked.xy)
+        self.assertIn("left_hand_contact", marked.xy)
+        self.assertIn("right_hand_contact", marked.xy)
+        self.assertAlmostEqual(marked.xy["left_hand_contact"][1], 118., delta=1.)
+
     def test_accessory_must_touch_the_person_before_being_removed(self):
         mask = np.zeros((100, 100), bool)
         mask[12:85, 22:49] = True
@@ -213,7 +251,7 @@ class PeopleTests(unittest.TestCase):
         self.assertNotIn("right_contact", contacts)
         foot = np.zeros((128, 100, 4), np.float32)
         foot[103:109, 38:45, 3] = 1
-        placed, _ = _lock_sole(foot, contacts["left_contact"], 45.)
+        placed, _ = _lock_contact(foot, contacts["left_contact"], 45.)
         self.assertAlmostEqual(np.nonzero(placed[:, :, 3] > .45)[0].max(), 113, delta=1)
 
     def test_separate_masks_keep_people_without_complete_keypoints(self):
