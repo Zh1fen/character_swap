@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from .articulation import Rig, build_rig, render_rig
-from .composite import paint_contact_shadow
+from .composite import paint_contact_shadow, soften_outline, warp_sprite
 from .vision import JOINTS, ROOT, Pose, estimate_pose, image_array, segment
 
 ROLES = ROOT / "roles"
@@ -156,7 +156,8 @@ def place_material(
     matrix = np.array([[scale, 0, dx], [0, scale, dy]], dtype=np.float32)
     alpha = rgba[:, :, 3:4].astype(np.float32) / 255
     premultiplied = np.concatenate((rgba[:, :, :3] / 255 * alpha, alpha), axis=2).astype(np.float32)
-    layer = cv2.warpAffine(premultiplied, matrix, (width, height))
+    layer = warp_sprite(premultiplied, matrix, (width, height))
+    soften_outline(layer, float(np.clip(.39 + art_height * scale * .0012, .48, .92)))
     if contacts and soles and floor is None:
         base = np.zeros_like(layer)
         for point in soles:

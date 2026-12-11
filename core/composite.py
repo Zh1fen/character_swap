@@ -14,6 +14,57 @@ class Composite:
     exposed: np.ndarray
 
 
+def prefilter_sprite(sprite, scale):
+    """把大幅缩小的预乘素材按面积预采样，输出像素中心坐标的换算比例。"""
+    if scale >= .68:
+        return sprite, None
+    height, width = sprite.shape[:2]
+    factor = float(np.clip(scale * 1.47, .025, 1.))
+    size = (max(1, round(width * factor)), max(1, round(height * factor)))
+    sampled = cv2.resize(sprite, size, interpolation=cv2.INTER_AREA)
+    return sampled, np.array(size, np.float32) / (width, height)
+
+
+def warp_sprite(sprite, matrix, size):
+    linear = matrix[:, :2]
+    scale = np.linalg.svd(linear, compute_uv=False)[-1]
+    sprite, ratio = prefilter_sprite(sprite, scale)
+    if ratio is not None:
+        # OpenCV 的 resize 按像素中心对齐，平移也需要随采样网格换算。
+        shift = matrix[:, 2] + linear @ (.5 / ratio - .5)
+        matrix = np.column_stack((linear / ratio, shift))
+    return cv2.warpAffine(sprite, matrix, size)
+
+
+def soften_outline(layer, radius, *, joints=(), extent=0.):
+    """在预乘 Alpha 下平滑轮廓带，使内部素材纹理保持清晰。"""
+    x, y, width, height = cv2.boundingRect(np.uint8(layer[:, :, 3] > .025))
+    if not width or not height:
+        return
+    joint_radius = max(radius, min(3.4, .16 * extent))
+    padding = int(np.ceil(joint_radius * 3.5))
+    y0, x0 = max(0, y - padding), max(0, x - padding)
+    roi = layer[y0:min(layer.shape[0], y + height + padding),
+                x0:min(layer.shape[1], x + width + padding)]
+    smooth = cv2.GaussianBlur(roi, (0, 0), radius, borderType=cv2.BORDER_CONSTANT)
+    if len(joints) and joint_radius > radius:
+        yy, xx = np.indices(roi.shape[:2], dtype=np.float32)
+        influence = np.zeros(roi.shape[:2], np.float32)
+        for jx, jy in joints:
+            distance = ((xx + x0 - jx) ** 2 + (yy + y0 - jy) ** 2) / extent ** 2
+            influence = np.maximum(influence, np.maximum(1. - distance, 0.) ** 2)
+        wide = cv2.GaussianBlur(roi, (0, 0), joint_radius, borderType=cv2.BORDER_CONSTANT)
+        smooth += (wide - smooth) * influence[:, :, None]
+    # 用中间覆盖率确定轮廓，收紧过渡带，避免在照片上出现发虚的包边。
+    coverage = np.clip((smooth[:, :, 3:4] - .23) / .54, 0., 1.)
+    weight = np.minimum(roi[:, :, 3:4], smooth[:, :, 3:4])
+    weight = np.clip((weight - .22) / .72, 0., 1.)
+    original = roi[:, :, :3] / np.maximum(roi[:, :, 3:4], 1e-6)
+    edge = smooth[:, :, :3] / np.maximum(smooth[:, :, 3:4], 1e-6)
+    roi[:, :, :3] = (original * weight + edge * (1 - weight)) * coverage
+    roi[:, :, 3:4] = coverage
+
+
 def paint_contact_shadow(canvas, contact, torso):
     """把很浅的接触阴影写到预乘 Alpha 画布。"""
     height, width = canvas.shape[:2]

@@ -9,7 +9,7 @@ from PIL import Image
 
 from core.articulation import _lock_contact
 from core.characters import BUILTINS, character_preview, draw_character
-from core.composite import render_swap, stack_roles
+from core.composite import render_swap, soften_outline, stack_roles, warp_sprite
 from core.crowd import _merge_semantic, occluded_floor
 from core.materials import place_material, render_material
 from core.people import (
@@ -23,6 +23,26 @@ from core.vision import JOINTS, Pose
 
 
 class CompositeTests(unittest.TestCase):
+    def test_outline_filter_preserves_opaque_texture_and_premultiplied_color(self):
+        sprite = np.zeros((40, 42, 4), np.float32)
+        sprite[6:34, 7:35] = [.8, .25, .1, 1.]
+        sprite[18:23, 18:24, :3] = [.1, .5, .9]
+        center = sprite[18:23, 18:24].copy()
+        soften_outline(sprite, 1.15, joints=[(7., 6.)], extent=11.)
+        np.testing.assert_allclose(sprite[18:23, 18:24], center, atol=1e-6)
+        self.assertGreater(sprite[17, 7, 3], .5)
+        self.assertLess(sprite[17, 7, 3], 1.)
+        self.assertAlmostEqual(float(sprite[17, 7, 0] / sprite[17, 7, 3]), .8, places=5)
+
+    def test_downscaled_sprite_averages_fine_texture(self):
+        y, x = np.indices((64, 64))
+        sprite = np.ones((64, 64, 4), np.float32)
+        sprite[:, :, :3] = ((x + y) % 2)[:, :, None]
+        transform = np.array([[.125, 0., 4.], [0., .125, 6.]])
+        layer = warp_sprite(sprite, transform, (18, 18))
+        np.testing.assert_allclose(layer[8:11, 6:9, :3], .5, atol=.045)
+        np.testing.assert_allclose(layer[8:11, 6:9, 3], 1., atol=1e-6)
+
     def test_repair_does_not_copy_small_holes_from_the_old_clothes(self):
         photo = np.full((52, 52, 3), 100, np.uint8)
         person = np.zeros((52, 52), bool)

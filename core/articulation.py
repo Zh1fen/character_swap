@@ -6,7 +6,12 @@ from itertools import pairwise
 import cv2
 import numpy as np
 
-from .composite import paint_contact_shadow
+from .composite import (
+    paint_contact_shadow,
+    prefilter_sprite,
+    soften_outline,
+    warp_sprite,
+)
 from .vision import Pose
 
 ARMS = ("shoulder", "elbow", "wrist")
@@ -33,6 +38,11 @@ def _cross(vector):
     return np.array([-vector[1], vector[0]])
 
 
+def _smooth_step(value):
+    t = np.clip(value, 0., 1.)
+    return t * t * (3. - 2. * t)
+
+
 def _premultiply(rgba):
     pixels = rgba.astype(np.float32) / 255
     pixels[:, :, :3] *= pixels[:, :, 3:4]
@@ -43,6 +53,17 @@ def _polygon(shape, points):
     mask = np.zeros(shape, np.uint8)
     cv2.fillPoly(mask, [np.rint(points).astype(np.int32)], 255, cv2.LINE_AA)
     return mask
+
+
+def _round_corners(points, radius):
+    """用短的二次曲线连接躯干剪裁线，限制圆角对造型的影响。"""
+    before = np.roll(points, 1, axis=0) - points
+    after = np.roll(points, -1, axis=0) - points
+    start = points + before * np.minimum(.44, radius / np.maximum(np.linalg.norm(before, axis=1), 1))[:, None]
+    stop = points + after * np.minimum(.44, radius / np.maximum(np.linalg.norm(after, axis=1), 1))[:, None]
+    t = np.linspace(0, 1, 8)[None, :, None]
+    arcs = (1 - t) ** 2 * start[:, None] + 2 * t * (1 - t) * points[:, None] + t ** 2 * stop[:, None]
+    return arcs.reshape(-1, 2)
 
 
 def _local_rgb(rgba, position, radius):
@@ -110,7 +131,7 @@ def _terminal(rgba, coordinates, unit):
     yy, xx = np.indices((height, width), dtype=np.float32)
     axis = _unit(tip - start)
     along = (xx - start[0]) * axis[0] + (yy - start[1]) * axis[1]
-    sprite *= np.clip(.85 + along / max(unit * .10, 1), 0, 1)[:, :, None]
+    sprite *= _smooth_step(.82 + along / max(unit * .13, 1))[:, :, None]
     return sprite, start, tip, unit
 
 
@@ -183,7 +204,8 @@ def build_rig(rgba: np.ndarray, pose: Pose, profile: dict | None = None) -> Rig:
     if profile is None:
         mask = _generic_torso(rgba, pose)
     else:
-        mask = _polygon((height, width), np.array(profile["body"]) * scale)
+        contour = _round_corners(np.array(profile["body"]) * scale, .082 * pose.torso)
+        mask = _polygon((height, width), contour)
         body = _restore_torso(rgba, mask, profile, scale)
     body[:, :, 3] = cv2.multiply(body[:, :, 3], cv2.GaussianBlur(mask, (5, 5), .9), scale=1 / 255)
 
@@ -223,7 +245,7 @@ def _affine(image, start, endpoint, new_start, new_endpoint, scale, size, *, mir
     along = scale if length_scale is None else length_scale
     matrix = np.column_stack((target * along, normal * scale)) @ np.column_stack((axis, _cross(axis))).T
     offset = new_start - matrix @ start
-    return cv2.warpAffine(image, np.column_stack((matrix, offset)), size)
+    return warp_sprite(image, np.column_stack((matrix, offset)), size)
 
 
 def _body_layer(rig, target, size, mirror, scale):
@@ -253,13 +275,21 @@ def _body_layer(rig, target, size, mirror, scale):
     # 肩以下留在人体骨架上。颈部用平滑过渡把头当成独立部件。
     along = (sx - src[0]) * source_down[0] + (sy - src[1]) * source_down[1]
     head_axis = min(-.12 * art.torso, np.dot(art.xy["nose"] - src, source_down) + .08 * art.torso)
+    # 限制沿颈部轴向的位移，保证坐标变换连续单调，避免颈部折成尖角。
+    axial_shift = float(np.dot(shift, source_down))
+    axial_limit = abs(head_axis) * .52
+    shift += source_down * (np.clip(axial_shift, -axial_limit, axial_limit) - axial_shift)
+    axial_shift = float(np.dot(shift, source_down))
     point = along
-    for _ in range(7):
-        weight = np.clip(point / head_axis, 0, 1)
-        weight = weight * weight * (3 - 2 * weight)
-        point = along - np.dot(shift, source_down) * weight
-    return cv2.remap(plate, (sx - shift[0] * weight).astype(np.float32),
-                     (sy - shift[1] * weight).astype(np.float32), cv2.INTER_LINEAR)
+    for _ in range(10):
+        weight = _smooth_step(point / head_axis)
+        point = along - axial_shift * weight
+    map_x, map_y = sx - shift[0] * weight, sy - shift[1] * weight
+    plate, ratio = prefilter_sprite(plate, scale * min(1., shape_scale))
+    if ratio is not None:
+        map_x = (map_x + .5) * ratio[0] - .5
+        map_y = (map_y + .5) * ratio[1] - .5
+    return cv2.remap(plate, map_x.astype(np.float32), map_y.astype(np.float32), cv2.INTER_LINEAR)
 
 
 def _lock_contact(layer, contact, torso):
@@ -278,7 +308,10 @@ def _lock_contact(layer, contact, torso):
 def _limb(canvas, joints, widths, texture, *, fade_root=False):
     """按像素到两段目标骨骼的距离渲染弯曲肢体，关节处平滑相接。"""
     height, width = canvas.shape[:2]
-    radius = max(widths) + 2
+    directions = [_unit(b - a) for a, b in pairwise(joints)]
+    bend = np.clip((1 - np.dot(*directions)) * .5, 0., 1.)
+    blend_radius = max(1., widths[1] * (.32 + .80 * bend))
+    radius = max(widths) + 2 + blend_radius * .25
     x0, y0 = np.maximum(np.floor(joints.min(axis=0) - radius), 0).astype(int)
     x1, y1 = np.minimum(np.ceil(joints.max(axis=0) + radius), (width, height)).astype(int)
     if x0 >= x1 or y0 >= y1:
@@ -293,14 +326,18 @@ def _limb(canvas, joints, widths, texture, *, fade_root=False):
         across = (yy - a[1]) * vx - (xx - a[0]) * vy
         t = (along / length).clip(0, 1)
         radial = np.hypot(across, along - t * length)
-        w = widths[index] * (1 - t) + widths[index + 1] * t
+        tone = _smooth_step(t)
+        w = widths[index] * (1 - tone) + widths[index + 1] * tone
         distances.append(radial - w)
         longitudinal.append((t + index) * (texture.shape[0] - 1) / 2)
         transverse.append((across / w * .5 + .5).clip(0, 1) * (texture.shape[1] - 1))
-        opacity.append(np.clip((along + widths[0] * .35) / max(widths[0] * 1.55, 1), 0, 1)
+        opacity.append(_smooth_step((along + widths[0] * .35) / max(widths[0] * 1.66, 1))
                        if index == 0 and fade_root else np.ones_like(along))
-    edge = np.minimum(*distances)
-    blend = np.clip(.5 + (distances[0] - distances[1]) / max(2, widths[1] * .6), 0, 1)
+    # 两段肢体的距离场做平滑并集，尤其去掉内肘、内膝相交的锐利凹角。
+    difference = distances[0] - distances[1]
+    overlap = np.maximum(blend_radius - np.abs(difference), 0) / blend_radius
+    edge = np.minimum(*distances) - blend_radius * .25 * overlap ** 2
+    blend = _smooth_step(.5 + difference / max(2, widths[1] * .78))
     data = [
         cv2.remap(texture, x.astype(np.float32), y.astype(np.float32), cv2.INTER_LINEAR)
         for x, y in zip(transverse, longitudinal, strict=True)
@@ -308,7 +345,7 @@ def _limb(canvas, joints, widths, texture, *, fade_root=False):
     rgb = data[0] * (1 - blend[:, :, None]) + data[1] * blend[:, :, None]
     shade = .91 + .10 * np.clip(-edge / max(widths[1], 1), 0, 1)
     rgb *= shade[:, :, None]
-    alpha = (np.clip(.65 - edge, 0, 1) * (opacity[0] * (1 - blend) + opacity[1] * blend))[:, :, None]
+    alpha = (_smooth_step(.54 - edge / 1.40) * (opacity[0] * (1 - blend) + opacity[1] * blend))[:, :, None]
     _over(canvas[y0:y1, x0:x1], np.concatenate((rgb * alpha, alpha), axis=2))
 
 
@@ -386,13 +423,6 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
             _over(canvas, layer)
 
     # 用相对深度确定遮挡。腿在身体下方，伸到胸口前的手臂在躯干上方。
-    for side in SIDES:
-        contact = target.xy.get(f"{side}_contact")
-        if contact is not None:
-            paint_contact_shadow(canvas, contact, target.torso)
-        hand = target.xy.get(f"{side}_hand_contact")
-        if hand is not None:
-            paint_contact_shadow(canvas, hand, target.torso * .60)
     for side in (far, near):
         limb(side, LEGS)
     forward = [side for side in (far, near)
@@ -403,5 +433,16 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     _over(canvas, _body_layer(rig, target, size, mirror, body_scale))
     for side in forward:
         limb(side, ARMS, front=True)
+    attachment_points = [target.xy[f"{side}_{key}"] for side in SIDES for key in ("shoulder", "hip", "elbow", "knee")]
+    soften_outline(canvas, float(np.clip(.46 + .0059 * target.torso, .57, 1.28)),
+                    joints=attachment_points, extent=max(5., .15 * target.torso))
+    contacts = [(target.xy[key], width) for side in SIDES
+                for key, width in ((f"{side}_contact", 1.), (f"{side}_hand_contact", .6))
+                if key in target.xy]
+    if contacts:
+        shadows = np.zeros_like(canvas)
+        for point, width in contacts:
+            paint_contact_shadow(shadows, point, target.torso * width)
+        canvas += shadows * (1 - canvas[:, :, 3:4])
     canvas[:, :, :3] /= np.maximum(canvas[:, :, 3:4], 1e-6)
     return np.uint8(np.rint(canvas.clip(0, 1) * 255))
