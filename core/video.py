@@ -14,7 +14,7 @@ from .composite import render_swap
 from .inpainting import inpaint_background
 from .people import _foot_contacts, video_people
 from .video_cache import VideoAnalysisCache
-from .vision import segmentation_backend
+from .vision import facing_score, segmentation_backend
 from .workbench import role_renderer
 
 
@@ -99,6 +99,116 @@ def _consistent_sides(poses):
     return poses
 
 
+def _directions(poses):
+    """多数帧支持转头才切换素材，避免朝向在阈值两侧反复翻转。"""
+    scores = np.array([facing_score(pose) for pose in poses])
+    initial = float(np.median(scores[:5]))
+    direction = int(np.sign(initial)) if abs(initial) > .075 else 0
+    directions = []
+    for index, pose in enumerate(poses):
+        score = float(np.median(scores[_window(index, len(poses), 2)]))
+        if pose.facing_hint is not None:
+            direction = pose.facing_hint
+        elif score * scores[index] > 0 and abs(score) >= (.15 if direction else .09):
+            direction = int(np.sign(score))
+        directions.append(direction)
+    return directions
+
+
+def _repair_edge_wrists(poses, shape):
+    """手腕在画面边缘突然缩到肘部时，只在前后都有外伸证据的短间隔内修复。"""
+    height, width = shape
+    result = list(poses)
+    for side in ("left", "right"):
+        wrist, elbow = f"{side}_wrist", f"{side}_elbow"
+        last = None
+        for i, pose in enumerate(poses):
+            if np.linalg.norm(pose.xy[wrist] - pose.xy[elbow]) < .18 * pose.torso:
+                continue
+            start, last = last, i
+            if start is None or not 2 <= i - start <= 4:
+                continue
+            a, b = poses[start], pose
+            for j in range(start + 1, i):
+                current = result[j]
+                t = (j - start) / (i - start)
+                point = (1 - t) * a.xy[wrist] + t * b.xy[wrist]
+                x, y = point
+                unit = current.torso
+                if min(x, width - x, y, height - y) > .19 * unit:
+                    continue
+                # 边界法向上，两侧帧和插值位置都必须在肘部外侧。
+                axis = int(min(x, width - x) > min(y, height - y))
+                sign = -1 if point[axis] < (width, height)[axis] / 2 else 1
+                if any((p.xy[wrist] - p.xy[elbow])[axis] * sign < .10 * unit for p in (a, b)):
+                    continue
+                length = np.linalg.norm(point - current.xy[elbow])
+                if not .22 * unit < length < .72 * unit:
+                    continue
+                xy = current.xy.copy()
+                xy[wrist] = point
+                for hand in ("palm", "fingertip"):
+                    xy.pop(f"{side}_{hand}", None)
+                result[j] = replace(current, xy=xy)
+    return result
+
+
+def _cover_edge_hands(mask, pose):
+    """画外手掌难以分割，只在靠近边缘且手臂伸出的地方扩充修补区。"""
+    height, width = mask.shape
+    unit = pose.torso
+    for side in ("left", "right"):
+        wrist, elbow = (pose.xy[f"{side}_{name}"] for name in ("wrist", "elbow"))
+        x, y = wrist
+        axis = int(min(x, width - x) > min(y, height - y))
+        if min(x, width - x, y, height - y) > .25 * unit:
+            continue
+        sign = -1 if wrist[axis] < (width, height)[axis] / 2 else 1
+        delta = wrist - elbow
+        length = np.linalg.norm(delta)
+        if length < .17 * unit or delta[axis] * sign < .08 * unit:
+            continue
+        end = wrist + delta * (.21 * unit / length)
+        cv2.line(mask, tuple(np.rint(elbow).astype(int)), tuple(np.rint(end).astype(int)), 1,
+                 max(3, round(.16 * unit)))
+
+
+def _bridge_pose_gaps(analyses):
+    """仅在单人连续镜头内，用前后可靠的骨架补一至两帧空缺。"""
+    result = [list(group) for group in analyses]
+    last = None
+    for index, group in enumerate(analyses):
+        if len(group) != 1:
+            last = None
+            continue
+        if group[0].pose is None:
+            continue
+        if not group[0].pose.has_legs:
+            last = None
+            continue
+        start, last = last, index
+        if start is None or not 2 <= index - start <= 3:
+            continue
+        a, b = analyses[start][0].pose, group[0].pose
+        if a.back_facing != b.back_facing or abs(a.torso - b.torso) > .3 * a.torso:
+            continue
+        names = [k for k in a.xy if k in b.xy and not k.endswith("_contact")]
+        if max(np.linalg.norm(a.xy[k] - b.xy[k]) for k in names) > .95 * a.torso:
+            continue
+        for j in range(start + 1, index):
+            person = analyses[j][0]
+            t = (j - start) / (index - start)
+            xy = {name: (1 - t) * a.xy[name] + t * b.xy[name] for name in names}
+            # 预测的躯干中心必须在本帧真实掩码内，避免补到另一个人身上。
+            x, y = np.rint(np.mean([xy[k] for k in ("left_shoulder", "right_shoulder",
+                                                     "left_hip", "right_hip")], axis=0)).astype(int)
+            h, w = person.mask.shape
+            if 0 <= x < w and 0 <= y < h and person.mask[y, x]:
+                z = {name: (1 - t) * v + t * b.z.get(name, v) for name, v in a.z.items()}
+                result[j][0] = replace(person, pose=replace(a, xy=xy, z=z))
+    return result
+
+
 def _stabilize(poses):
     # 用中值抑制单帧跳点，再做短窗口加权。长窗口会把高抬手和落地的动作抹平。
     poses = _consistent_sides(list(poses))
@@ -107,19 +217,32 @@ def _stabilize(poses):
     points = [{} for _ in poses]
     frames = np.arange(count)
     names = set.union(*(set(pose.xy) for pose in poses))
-    for name in sorted(names):
+    # 末端关节用相对于腕、踝的偏移平滑。手指短暂丢失时，不把手掌钉在旧的屏幕位置。
+    parents = {f"{side}_{detail}": f"{side}_{joint}" for side in ("left", "right")
+               for detail, joint in (("palm", "wrist"), ("fingertip", "wrist"), ("toe", "ankle"), ("heel", "ankle"))}
+    for name in sorted(names, key=lambda key: (key in parents, key)):
         if name.endswith("_contact"):
             continue
+        parent = parents.get(name)
         valid = np.array([index for index, pose in enumerate(poses) if name in pose.xy])
         coordinates = np.array([poses[index].xy[name] for index in valid])
+        if parent is not None:
+            coordinates = coordinates - np.array([poses[index].xy[parent] for index in valid])
+            reliable = np.linalg.norm(coordinates, axis=1) <= (.4 if parent.endswith("wrist") else .52) * torso[valid]
+            if not reliable.any():
+                continue
+            valid, coordinates = valid[reliable], coordinates[reliable]
         filled = np.array([np.interp(frames, valid, axis) for axis in coordinates.T]).T
         median = np.array([np.median(filled[_window(index, count, 2)], axis=0) for index in frames])
         relative_error = np.linalg.norm(median - filled, axis=1) / torso
         corrected = np.where(relative_error[:, None] > .20, median, filled)
         for index in frames:
-            if name not in poses[index].xy and np.min(np.abs(valid - index)) > 2:
+            if (parent is not None or name not in poses[index].xy) and np.min(np.abs(valid - index)) > 2:
                 continue
-            points[index][name] = np.average(corrected[_window(index, count, 1)], axis=0, weights=[1, 2, 1])
+            point = np.average(corrected[_window(index, count, 1)], axis=0, weights=[1, 2, 1])
+            if parent is not None:
+                point += points[index][parent]
+            points[index][name] = point
     rear = np.array([pose.back_facing for pose in poses], dtype=float)
     keys = tuple(poses[0].z)
     result, weights = [], []
@@ -184,6 +307,7 @@ TRACK_CONTEXT = 3
 
 def _stabilize_frames(analyses):
     """在短窗口内用掩码或检测框的重合度关联人物，遮挡时跳过不完整骨架。"""
+    analyses = _bridge_pose_gaps(analyses)
     tracks = []
     for index, people in enumerate(analyses):
         matches = []
@@ -217,9 +341,12 @@ def _stabilize_frames(analyses):
     for track in tracks:
         if len(track) < 3:
             continue
-        poses, rear = _stabilize([person.pose for _, _, person in track])
-        for (index, person_index, person), pose, facing in zip(track, poses, rear, strict=True):
-            pose = _foot_contacts(replace(pose, back_facing=facing >= .5), person.mask)
+        raw = [person.pose for _, _, person in track]
+        if all(len(analyses[index]) == 1 for index, _, _ in track):
+            raw = _repair_edge_wrists(raw, track[0][2].mask.shape)
+        poses, rear = _stabilize(raw)
+        for (index, person_index, person), pose, facing, hint in zip(track, poses, rear, _directions(poses), strict=True):
+            pose = _foot_contacts(replace(pose, back_facing=facing >= .5, facing_hint=hint), person.mask)
             smoothed[index][person_index] = replace(person, pose=pose)
     return smoothed
 
@@ -357,6 +484,8 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
                 np.logical_or.reduce([person.removal for person in group]) if group else np.zeros(frame.shape[:2], bool)
                 for frame, group in zip(originals, people, strict=True)
             ]).astype(np.uint8)
+            if follow:
+                people = _stabilize_frames(people)
             padded = np.stack([cv2.dilate(mask, np.ones((9, 9), np.uint8)) for mask in masks])
             steady = _steady_camera(originals, padded)
             background = _background(originals, padded.astype(bool)) if steady else None
@@ -372,7 +501,19 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
                 def repair(image, removal):
                     return inpaint_background(image, removal, device)
             if follow:
-                people = _stabilize_frames(people)
+                if background is None:
+                    for mask, group in zip(masks, people, strict=True):
+                        if len(group) == 1 and group[0].pose is not None:
+                            _cover_edge_hands(mask, group[0].pose)
+                # 把已输出帧的朝向带入重叠窗口，保留原始关节，防止重复平滑。
+                for index, _ in shot[max(0, end - TRACK_CONTEXT):end]:
+                    original = previous.get(index)
+                    if original:
+                        group = people[index - shot[0][0]]
+                        previous[index] = tuple(
+                            replace(p, pose=replace(p.pose, facing_hint=q.pose.facing_hint))
+                            if p.pose and q.pose else p for p, q in zip(original, group, strict=True)
+                        )
             items = islice(zip(originals, people, masks, strict=True), begin, end)
             for frame, group, mask, material in _render_frames(items, renderer_for):
                 count += 1

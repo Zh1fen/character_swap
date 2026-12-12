@@ -75,7 +75,9 @@ def paint_contact_shadow(canvas, contact, torso):
     x0, x1 = max(0, x - round(3 * wide)), min(width, x + round(3 * wide) + 1)
     y0, y1 = max(0, y - round(3 * thin)), min(height, y + round(3 * thin) + 1)
     yy, xx = np.mgrid[y0:y1, x0:x1]
-    opacity = .23 * np.exp(-.5 * (((xx - x) / wide)**2 + ((yy - y) / thin)**2))
+    # 脚底紧贴处较深，外侧过渡到浅而宽的软影。
+    radius = ((xx - x) / wide)**2 + ((yy - y) / thin)**2
+    opacity = .22 * np.exp(-1.5 * radius) + .15 * np.exp(-.36 * radius)
     tint = np.array([.12, .10, .085, 1.], np.float32)
     region = canvas[y0:y1, x0:x1]
     alpha = opacity[:, :, None].astype(np.float32)

@@ -50,6 +50,7 @@ class Pose:
     z: dict[str, float]
     estimator: str = "mediapipe"
     back_facing: bool = False
+    facing_hint: int | None = None  # 视频朝向，-1 向左，1 向右，0 保留素材原向。
 
     def midpoint(self, part: str) -> np.ndarray:
         return (self.xy[f"left_{part}"] + self.xy[f"right_{part}"]) / 2
@@ -65,6 +66,29 @@ class Pose:
     @property
     def inverted(self) -> bool:
         return bool(self.midpoint("shoulder")[1] - self.midpoint("hip")[1] > .58 * self.torso)
+
+
+def facing_score(pose: Pose) -> float:
+    """在躯干坐标系中判断侧向。脸接近正面时才参考双手同向伸出的动作。"""
+    shoulder = pose.midpoint("shoulder")
+    unit = max(pose.torso, 1.)
+    down = (pose.midpoint("hip") - shoulder) / unit
+    across = np.array([down[1], -down[0]])
+
+    def offset(name):
+        return float(np.dot(pose.xy[name] - shoulder, across) / unit)
+
+    nose = offset("nose")
+    score = nose
+    if "left_ear" in pose.xy and "right_ear" in pose.xy:
+        ears = (offset("left_ear") + offset("right_ear")) * .5
+        score = .65 * nose + .85 * (nose - ears)
+    if abs(score) < .14 and not pose.back_facing:
+        left, right = offset("left_wrist"), offset("right_wrist")
+        if left * right > 0:
+            reach = np.clip((left + right) * 1.6, -1., 1.)
+            score += .13 * reach * (1 - abs(score) / .14)
+    return float(score)
 
 
 def image_array(image: Image.Image, mode: str = "RGB", long_side: int = 1100) -> np.ndarray:

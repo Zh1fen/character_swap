@@ -12,7 +12,7 @@ from .composite import (
     soften_outline,
     warp_sprite,
 )
-from .vision import Pose
+from .vision import Pose, facing_score
 
 ARMS = ("shoulder", "elbow", "wrist")
 LEGS = ("hip", "knee", "ankle")
@@ -257,7 +257,7 @@ def _body_layer(rig, target, size, mirror, scale):
     spans = [np.linalg.norm(pose.xy["left_shoulder"] - pose.xy["right_shoulder"]) for pose in (art, target)]
     # 侧身时肩线缩短。躯干跟随这个投影，头部保持接近素材的原宽。
     ratio = spans[1] / max(spans[0] * scale, 1)
-    shape_scale = float(np.clip(.38 + .60 * ratio, .55, 1.08))
+    shape_scale = float(np.clip(.55 + .45 * ratio, .71, 1.06))
     basis = np.column_stack((source_down, _cross(source_down)))
     transform = np.column_stack((down, across)) @ basis.T * scale
     inverse = np.linalg.inv(transform)
@@ -274,21 +274,16 @@ def _body_layer(rig, target, size, mirror, scale):
     yy, xx = np.indices((size[1], size[0]), dtype=np.float32)
     sx = (xx - dst[0]) * inverse[0, 0] + (yy - dst[1]) * inverse[0, 1] + src[0]
     sy = (xx - dst[0]) * inverse[1, 0] + (yy - dst[1]) * inverse[1, 1] + src[1]
-    # 肩以下留在人体骨架上。颈部用平滑过渡把头当成独立部件。
+    # 从上胸到下颌逐渐交给头部，限制侧移和挤压，肩线不再出现尖角。
     along = (sx - src[0]) * source_down[0] + (sy - src[1]) * source_down[1]
-    head_axis = min(-.12 * art.torso, np.dot(art.xy["nose"] - src, source_down) + .08 * art.torso)
-    # 限制沿颈部轴向的位移，保证坐标变换连续单调，避免颈部折成尖角。
-    axial_shift = float(np.dot(shift, source_down))
-    axial_limit = abs(head_axis) * .52
-    shift += source_down * (np.clip(axial_shift, -axial_limit, axial_limit) - axial_shift)
-    axial_shift = float(np.dot(shift, source_down))
-    point = along
-    for _ in range(10):
-        weight = _smooth_step(point / head_axis)
-        point = along - axial_shift * weight
-    body_width = shape_scale + (1 - shape_scale) * weight
     lateral = (sx - src[0]) * basis[0, 1] + (sy - src[1]) * basis[1, 1]
-    lateral_shift = (lateral - np.dot(shift, basis[:, 1]) * weight) / body_width - lateral
+    unit = art.torso
+    neck = float(np.clip(-np.dot(art.xy["nose"] - src, source_down), .26 * unit, .65 * unit))
+    axial_shift = float(np.clip(np.dot(shift, source_down), -.22 * neck, .22 * neck))
+    side_shift = float(np.clip(np.dot(shift, basis[:, 1]), -.38 * neck, .38 * neck))
+    weight = _smooth_step((.17 * unit - along) / (.17 * unit + .93 * neck - axial_shift))
+    body_width = shape_scale + (1. - shape_scale) * weight
+    lateral_shift = (lateral - side_shift * weight) / body_width - lateral
     map_x = sx - source_down[0] * axial_shift * weight + basis[0, 1] * lateral_shift
     map_y = sy - source_down[1] * axial_shift * weight + basis[1, 1] * lateral_shift
     plate, ratio = prefilter_sprite(plate, scale * min(1., shape_scale))
@@ -336,7 +331,7 @@ def _limb(canvas, joints, widths, texture, *, fade_root=False, calf=False):
         w = widths[index] * (1 - tone) + widths[index + 1] * tone
         if calf and index == 1:
             # 小腿在靠膝侧有肌腹，宽度在踝部才回到素材的接头宽度。
-            w += widths[index] * .36 * (27 / 4) * t * (1 - t) ** 2
+            w += widths[index] * .16 * (27 / 4) * t * (1 - t) ** 2
         distances.append(radial - w)
         longitudinal.append((t + index) * (texture.shape[0] - 1) / 2)
         transverse.append((across / w * .5 + .5).clip(0, 1) * (texture.shape[1] - 1))
@@ -358,6 +353,20 @@ def _limb(canvas, joints, widths, texture, *, fade_root=False, calf=False):
     _over(canvas[y0:y1, x0:x1], np.concatenate((rgb * alpha, alpha), axis=2))
 
 
+def _over_raised_limb(canvas, layer, torso):
+    """前臂和抬腿挡住身体时，在已有表面投下柔和的遮挡阴影。"""
+    x, y, w, h = cv2.boundingRect(np.uint8(layer[:, :, 3] > 0))
+    if not w or not h:
+        return
+    sigma = float(np.clip(.043 * torso, .8, 7.))
+    pad, offset = int(np.ceil(4 * sigma)), max(1, round(.7 * sigma))
+    region = np.s_[max(y - pad, 0):y + h + pad, max(x - pad, 0):x + w + pad]
+    front, base = layer[region], canvas[region]
+    shadow = cv2.GaussianBlur(front[:, :, 3], (0, 0), sigma, borderType=cv2.BORDER_CONSTANT)
+    base[offset:, :, :3] *= 1 - .27 * shadow[:-offset, :, None]
+    _over(base, front)
+
+
 def _folded_across_body(target, side, down):
     other = "right" if side == "left" else "left"
     if f"{side}_contact" in target.xy or f"{other}_contact" not in target.xy or target.inverted:
@@ -375,14 +384,17 @@ def _folded_across_body(target, side, down):
 
 def _terminal_direction(toe, heel, ankle, scale, stance, default):
     direction = toe - heel
-    if stance and direction[1] > 0 and abs(direction[0]) < direction[1] * .78:
-        # 脚尖朝镜头时把侧视素材压短、展宽，再沿地面透视方向放置。
-        stride = direction[0] if abs(direction[0]) >= .02 * scale else default[0]
-        pitch = abs(stride) * 1.45
-        return np.array([stride, min(direction[1], pitch)]), .72
     if stance:
-        pitch = abs(direction[0]) * .68
-        direction = np.array([direction[0], np.clip(direction[1], -pitch, pitch)])
+        # 朝镜头的鞋不能直接把侧面贴图竖起来。压短鞋尖、加宽鞋面，
+        # 由脚踝和鞋跟共同决定水平分量，近正面时保留双脚自然外展。
+        stride = .65 * direction[0] + .35 * (toe[0] - ankle[0])
+        front = _smooth_step(1 - abs(stride) / max(.16 * scale, 1.))
+        if abs(stride) < .045 * scale:
+            stride = default[0]
+        span = max(abs(stride), .09 * scale)
+        slope = .44 + .31 * front
+        pitch = np.clip(.65 * direction[1] + .35 * (toe[1] - ankle[1]), -.24 * span, slope * span)
+        return np.array([np.copysign(span, stride), pitch]), 1. - .36 * front
     else:
         # 悬空鞋的方向优先从踝到脚尖，避免近重合或误定位的脚跟翻转鞋面。
         direction = .4 * direction + .6 * (toe - ankle)
@@ -415,9 +427,8 @@ def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     body_scale = float(np.clip(target.torso / rig.pose.torso, .04, 6))
     canvas = np.zeros((size[1], size[0], 4), np.float32)
     down = _unit(target.midpoint("hip") - target.midpoint("shoulder"))
-    lateral = float(np.dot(target.xy["nose"] - target.midpoint("shoulder"), -_cross(down)))
-    # 照片里的脸明显偏向另一侧时，镜像素材并交换左右配件。
-    mirror = bool(not (target.back_facing and rig.rear_torso is not None) and rig.facing * lateral < -.17 * target.torso)
+    direction = target.facing_hint if target.facing_hint is not None else facing_score(target)
+    mirror = bool(not (target.back_facing and rig.rear_torso is not None) and rig.facing * direction < -.09)
     near, far = sorted(SIDES, key=lambda s: target.z[f"{s}_shoulder"] + target.z[f"{s}_hip"])
 
     palm_tips = [target.xy.get(f"{side}_fingertip") for side in SIDES]
@@ -444,7 +455,7 @@ def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
         art_side = SIDES[1 - SIDES.index(side)] if mirror else side
         key = f"{art_side}_{chain[0]}"
         joints = np.array([target.xy[f"{side}_{joint}"] for joint in chain], dtype=np.float32)
-        preset = np.array([.15, .114, .063] if chain == ARMS else [.207, .145, .066])
+        preset = np.array([.158, .122, .079] if chain == ARMS else [.224, .16, .091])
         # 素材截面决定粗细比例，混入解剖先验，限制遮挡处标注偏窄时的断缝。
         material = np.clip(rig.radii[key], preset * .55, preset * 1.40)
         widths = target.torso * (.55 * preset + .45 * material)
@@ -467,6 +478,11 @@ def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                     if .07 * target.torso <= length <= .36 * target.torso:
                         direction = (fingertip - end) * .7 + direction * .3
                         length_scale = np.clip(length / max(np.linalg.norm(tip - start), 1), scale * .65, scale * 1.30)
+                # 快速挥手时，模糊或出画的指尖偶尔会落到前臂后面。
+                forearm = end - joints[-2]
+                if contact is None and np.dot(_unit(direction), _unit(forearm)) < -.32:
+                    direction = forearm
+                    length_scale = None
                 if open_hand is not None:
                     direction = np.mean(palm_tips, axis=0) - end
                     length_scale = np.clip(np.linalg.norm(direction) / max(np.linalg.norm(tip - start), 1),
@@ -488,9 +504,12 @@ def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                     length_scale = float(np.clip(length / max(np.linalg.norm(tip - start), 1), scale * .65, scale * 1.45))
                     direction, foreshortening = _terminal_direction(
                         toe, heel, end, target.torso, grounded, default)
-                    if foreshortening < 1:
-                        length_scale *= foreshortening
-                        scale *= 1.20
+                    if grounded:
+                        length_scale = max(.84 * scale, length_scale) * foreshortening
+                        scale *= 1. + .48 * (1. - foreshortening)
+                        # 脚尖横跨身体时，保持鞋底朝下，避免连着脚跟一起翻转。
+                        if abs(tip[0] - start[0]) > .08 * unit:
+                            terminal_mirror = bool((tip[0] - start[0]) * direction[0] < 0)
                     if side in raised:
                         # 屈膝交叉时脚掌略向脚尖延伸，读得出脚贴在另一侧大腿上。
                         direction = toe - end
@@ -504,9 +523,12 @@ def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
             if contact is not None:
                 layer, shift = _lock_contact(layer, contact, target.torso)
                 joints[-1] += shift
-        _limb(canvas, joints, np.maximum(widths, 1.25), texture, fade_root=front, calf=chain == LEGS)
+        surface = np.zeros_like(canvas) if front else canvas
+        _limb(surface, joints, np.maximum(widths, 1.25), texture, fade_root=front, calf=chain == LEGS)
         if layer is not None:
-            _over(canvas, layer)
+            _over(surface, layer)
+        if front:
+            _over_raised_limb(canvas, surface, target.torso)
 
     # 抬脚贴到另一侧大腿时，弯腿和脚应遮住腹部下缘及支撑腿。
     leg_order = sorted((far, near), key=lambda side: target.z.get(f"{side}_knee", 0.), reverse=True)
