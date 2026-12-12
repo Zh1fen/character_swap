@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from shutil import copyfileobj
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from urllib.request import urlopen
 from zipfile import ZipFile
 
@@ -58,8 +59,13 @@ def _session():
     return ort.InferenceSession(str(MODEL_PATH), sess_options=options, providers=['CPUExecutionProvider'])
 
 
+_session_init = Lock()
+
+
 def _predict(rgb, box):
-    session = _session()
+    # lru_cache 允许并发首次调用。只锁定模型获取，共享会话可以并发推理。
+    with _session_init:
+        session = _session()
     spec = session.get_inputs()[0]
     height, width = spec.shape[-2:]
     x0, y0, x1, y1 = box

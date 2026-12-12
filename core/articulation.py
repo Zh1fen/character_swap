@@ -1,6 +1,6 @@
 """将角色素材拆成可独立转动的部件，再投影到目标骨架。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 
 import cv2
@@ -390,6 +390,28 @@ def _terminal_direction(toe, heel, ankle, scale, stance, default):
 
 
 def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
+    """只在关节附近构造变形网格，按原坐标返回完整透明图层。"""
+    width, height = size
+    points = np.array(list(target.xy.values()))
+    pad = max(12, int(np.ceil(target.torso * .9)) + 6)
+    x0, y0 = np.maximum(0, np.floor(points.min(axis=0)).astype(int) - pad)
+    x1, y1 = np.minimum(size, np.ceil(points.max(axis=0)).astype(int) + pad + 1)
+    if x1 <= x0 or y1 <= y0 or (x1 - x0) * (y1 - y0) >= .8 * width * height:
+        return _render_layer(rig, target, size)
+    origin = np.array([x0, y0])
+    local = replace(target, xy={name: point - origin for name, point in target.xy.items()})
+    layer = _render_layer(rig, local, (x1 - x0, y1 - y0))
+    # 对夸张比例的素材，若轮廓或阴影接近内部裁剪边界，退回整图渲染。
+    alpha = layer[:, :, 3]
+    if ((x0 and alpha[:, :4].any()) or (x1 < width and alpha[:, -4:].any())
+            or (y0 and alpha[:4].any()) or (y1 < height and alpha[-4:].any())):
+        return _render_layer(rig, target, size)
+    canvas = np.zeros((height, width, 4), np.uint8)
+    canvas[y0:y1, x0:x1] = layer
+    return canvas
+
+
+def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     body_scale = float(np.clip(target.torso / rig.pose.torso, .04, 6))
     canvas = np.zeros((size[1], size[0], 4), np.float32)
     down = _unit(target.midpoint("hip") - target.midpoint("shoulder"))

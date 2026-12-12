@@ -1,6 +1,8 @@
 """在照片中检测、分割并估计每个人的姿态。"""
 
 import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -19,6 +21,8 @@ from .vision import (
 from .wholebody import observations
 
 LOG = logging.getLogger(__name__)
+# 仅并行 CPU 姿态估计，GPU 检测和分割仍按帧执行，避免并发占用多份显存。
+_POSE_POOL = ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 1), thread_name_prefix="pose")
 
 
 @dataclass(frozen=True)
@@ -377,6 +381,7 @@ def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None, all
     masks = iter(_mask_prompts(rgb, boxes + accessories, device, backend))
 
     people = []
+    poses = []
     for box in boxes:
         mask = next(masks)
         left, top, right, bottom = _pad_box(box, mask.shape, .08)
@@ -395,13 +400,17 @@ def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None, all
                 people[index] = replace(person, mask=person.mask | scoped)
                 break
         else:
-            people.append(Person(box, scoped, _local_pose(rgb, scoped, box)))
+            # 保留合并前的实例掩码供姿态筛选。下面的合并会创建新数组。
+            poses.append(_POSE_POOL.submit(_local_pose, rgb, scoped, box))
+            people.append(Person(box, scoped, None))
     if not people:
         if allow_empty:
             return (), len(boxes)
         raise ValueError("检测到人物，但没有得到可用的分割轮廓。")
     for box, mask in zip(accessories, masks, strict=True):
         _assign_accessory(people, mask, box)
+    # 按检测顺序取回结果，完成顺序不会改变人物与关节的对应关系。
+    people = [replace(p, pose=f.result()) for p, f in zip(people, poses, strict=True)]
     _refine_raised_feet(people, rgb, device, backend)
     people = [
         replace(person, pose=_foot_contacts(person.pose, person.mask),

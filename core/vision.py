@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock, local
 from time import monotonic
 from urllib.request import urlopen
 
@@ -74,8 +75,19 @@ def image_array(image: Image.Image, mode: str = "RGB", long_side: int = 1100) ->
     return np.array(photo)
 
 
-@lru_cache(maxsize=1)
+_pose_context = local()
+_pose_init = Lock()
+
+
 def _pose_model():
+    # 每个工作线程独享 MediaPipe 实例，首次下载模型和初始化时串行执行。
+    if not hasattr(_pose_context, "model"):
+        with _pose_init:
+            _pose_context.model = _create_pose_model()
+    return _pose_context.model
+
+
+def _create_pose_model():
     from mediapipe.tasks.python import BaseOptions, vision
 
     path = ROOT / "models" / "pose_landmarker_full.task"

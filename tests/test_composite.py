@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from core.articulation import _lock_contact
+from core.articulation import _lock_contact, _render_layer, build_rig, render_rig
 from core.characters import BUILTINS, character_preview, draw_character
 from core.composite import render_swap, soften_outline, stack_roles, warp_sprite
 from core.crowd import _merge_semantic, occluded_floor
@@ -108,6 +108,19 @@ class CompositeTests(unittest.TestCase):
 
 
 class MaterialTests(unittest.TestCase):
+    def test_local_rig_preserves_position_and_visible_outline(self):
+        points = [(90, 35), (110, 67), (76, 67), (123, 83), (63, 83),
+                  (142, 104), (44, 104), (107, 116), (79, 116), (111, 150),
+                  (75, 150), (116, 180), (70, 180)]
+        pose = Pose(dict(zip(JOINTS, np.array(points, float), strict=True)), dict.fromkeys(JOINTS, 0.))
+        rig = build_rig(draw_character(pose, (200, 200), BUILTINS[0]), pose)
+        for offset in [(195, 94), (-60, 31), (315, 197)]:
+            target = Pose({name: xy + offset for name, xy in pose.xy.items()}, pose.z)
+            full = _render_layer(rig, target, (480, 360))
+            local = render_rig(rig, target, (480, 360))
+            self.assertLess(np.mean(abs(full.astype(float) - local)), .05)
+            self.assertGreater(np.count_nonzero(local[:, :, 3]), 500)
+
     def test_static_pose_uses_a_smaller_footprint_on_one_support_foot(self):
         rgba = np.zeros((102, 102, 4), np.uint8)
         rgba[5:80, 32:70] = [230, 160, 32, 255]
@@ -314,6 +327,41 @@ class PeopleTests(unittest.TestCase):
         foot[103:109, 38:45, 3] = 1
         placed, _ = _lock_contact(foot, contacts["left_contact"], 45.)
         self.assertAlmostEqual(np.nonzero(placed[:, :, 3] > .45)[0].max(), 113, delta=1)
+
+    def test_parallel_poses_stay_with_their_masks_when_finished_out_of_order(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        ready = Event()
+        image = np.zeros((50, 80, 3), np.uint8)
+        boxes = [(5, 5, 25, 45), (45, 5, 65, 38)]
+        masks = []
+        for x, y, right, bottom in boxes:
+            mask = np.zeros(image.shape[:2], bool)
+            mask[y:bottom, x:right] = True
+            masks.append(mask)
+
+        def pose(rgb, mask, box):
+            if box == boxes[0]:
+                self.assertTrue(ready.wait(timeout=5))
+            else:
+                ready.set()
+            return Pose({"nose": np.array(box[:2])}, {})
+
+        with (
+            ThreadPoolExecutor(max_workers=2) as pool,
+            patch("core.people._POSE_POOL", pool),
+            patch("core.people._boxes", return_value=(boxes, [])),
+            patch("core.people._mask_prompts", return_value=masks),
+            patch("core.people._local_pose", side_effect=pose),
+            patch("core.people._refine_raised_feet"),
+            patch("core.people._foot_contacts", side_effect=lambda p, m: p),
+            patch("core.people._cover_extremities", side_effect=lambda m, p: m),
+        ):
+            people, _ = find_people(image, "cpu", backend="sam2")
+        self.assertEqual(len(people), 2)
+        for person in people:
+            np.testing.assert_array_equal(person.pose.xy["nose"], person.box[:2])
 
     def test_separate_masks_keep_people_without_complete_keypoints(self):
         image = np.zeros((70, 90, 3), np.uint8)

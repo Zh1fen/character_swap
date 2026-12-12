@@ -87,10 +87,15 @@ def stack_roles(layers: Iterable[np.ndarray], shape: tuple[int, int]) -> np.ndar
     """把从远到近的角色图层合为一张透明图，供背景修补时统一计算缺口。"""
     canvas = np.zeros((*shape, 4), dtype=np.float32)
     for layer in layers:
-        alpha = layer[:, :, 3:4] / np.float32(255)
-        canvas *= 1 - alpha
-        canvas[:, :, :3] += (layer[:, :, :3] / np.float32(255)) * alpha
-        canvas[:, :, 3:4] += alpha
+        x, y, w, h = cv2.boundingRect(layer[:, :, 3])
+        if not w or not h:
+            continue
+        region = canvas[y:y + h, x:x + w]
+        patch = layer[y:y + h, x:x + w]
+        alpha = patch[:, :, 3:4] / np.float32(255)
+        region *= 1 - alpha
+        region[:, :, :3] += (patch[:, :, :3] / np.float32(255)) * alpha
+        region[:, :, 3:4] += alpha
     canvas[:, :, :3] /= np.maximum(canvas[:, :, 3:4], 1e-6)
     return np.uint8(np.rint(canvas.clip(0, 1) * 255))
 
