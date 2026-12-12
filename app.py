@@ -81,8 +81,6 @@ VIDEO_EXAMPLES = {
         "credit": "Antoni Shkraba · Pexels",
         "original": VIDEO_SAMPLES / "studio-solo.mp4",
         "result": VIDEO_SAMPLES / "studio-solo-result.mp4",
-        "start": 7.,
-        "length": 12.,
     },
     "charleston": {
         "name": "查尔斯顿群舞",
@@ -91,8 +89,6 @@ VIDEO_EXAMPLES = {
         "credit": "ARTSEDGE The Kennedy Center · CC BY 3.0",
         "original": VIDEO_SAMPLES / "charleston.webm",
         "result": None,
-        "start": 48.,
-        "length": 7.,
     },
     "breakdance": {
         "name": "霹雳舞",
@@ -101,8 +97,6 @@ VIDEO_EXAMPLES = {
         "credit": "RN7 · CC BY 3.0",
         "original": VIDEO_SAMPLES / "breakdance.webm",
         "result": None,
-        "start": 6.,
-        "length": 5.,
     },
     "jumping-jacks": {
         "name": "户外开合跳",
@@ -111,8 +105,6 @@ VIDEO_EXAMPLES = {
         "credit": "olia danilevich · Pexels",
         "original": VIDEO_SAMPLES / "jumping-jacks.mp4",
         "result": VIDEO_SAMPLES / "jumping-jacks-result.mp4",
-        "start": 5.,
-        "length": 9.,
     },
     "dance": {
         "name": "黑白单人舞",
@@ -121,8 +113,6 @@ VIDEO_EXAMPLES = {
         "credit": "Vimeo · Pexels",
         "original": VIDEO_DEMO / "pexels-857070.mp4",
         "result": VIDEO_DEMO / "dance-result.mp4",
-        "start": 3.4,
-        "length": 6.5,
     },
 }
 
@@ -197,7 +187,7 @@ def create_app(device: str = "auto") -> FastAPI:
             examples.append({
                 "id": name, "name": item["name"], "duration": item["duration"],
                 "source": item["source"], "credit": item["credit"],
-                "start": item["start"], "length": item["length"],
+                "start": 0, "length": None,
                 "original": f"/api/video-examples/{name}/original",
                 "result": f"/api/video-examples/{name}/result" if result and result.is_file() else None,
             })

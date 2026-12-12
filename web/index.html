@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f3ed">
   <title>角色迁移 · 角色替换工作台</title>
-  <link rel="stylesheet" href="/static/style.css?v=media-workbench">
-  <script type="module" src="/static/main.js?v=media-workbench"></script>
+  <link rel="stylesheet" href="/static/style.css?v=full-video">
+  <script type="module" src="/static/main.js?v=full-video"></script>
 </head>
 <body>
   <header class="site-header">
@@ -87,8 +87,16 @@
           </div>
         </fieldset>
         <fieldset id="video-range" hidden>
-          <legend>处理片段</legend>
-          <div class="options">
+          <legend>处理范围</legend>
+          <div class="options compact">
+            <label class="option"><input type="radio" name="range" value="full" checked>
+              <span><strong>完整视频</strong><small>逐帧处理到片尾</small></span>
+            </label>
+            <label class="option"><input type="radio" name="range" value="clip">
+              <span><strong>指定片段</strong><small>自选起点和时长</small></span>
+            </label>
+          </div>
+          <div class="options" id="clip-fields" hidden>
             <label>起始（秒）<input id="video-start" type="number" min="0" step="any" value="0"></label>
             <label>时长（秒）<input id="video-length" type="number" min="0.1" step="any" placeholder="直到片尾"></label>
           </div>

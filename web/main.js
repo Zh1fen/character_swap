@@ -87,6 +87,11 @@ function syncControls() {
   canvas.setAttribute("aria-busy", busy);
 }
 
+const fullVideo = document.querySelector('[name="range"][value="full"]');
+byId("video-range").addEventListener("change", () => {
+  byId("clip-fields").hidden = fullVideo.checked;
+});
+
 function selectSource(next) {
   if (busy) return;
   filterExamples(next.kind);
@@ -96,8 +101,10 @@ function selectSource(next) {
   for (const button of document.querySelectorAll("button[data-example]")) {
     button.setAttribute("aria-pressed", button.dataset.kind === next.kind && button.dataset.example === next.example);
   }
-  byId("video-start").value = next.start ?? 0;
-  byId("video-length").value = next.length ?? "";
+  fullVideo.checked = true;
+  byId("clip-fields").hidden = true;
+  byId("video-start").value = 0;
+  byId("video-length").value = "";
   byId("status").textContent = next.name;
   byId("dimensions").textContent = "";
   setIssue();
@@ -195,8 +202,7 @@ async function loadVideos() {
     duration.textContent = video.duration;
     button.append(name, duration);
     button.addEventListener("click", () => {
-      selectSource({kind: "video", example: video.id, name: video.name, preview: video.original,
-                    start: video.start, length: video.length});
+      selectSource({kind: "video", example: video.id, name: video.name, preview: video.original});
     });
     videoList.append(button);
     const credit = document.createElement("li");
@@ -221,11 +227,13 @@ byId("photos-filter").addEventListener("click", () => filterExamples("photo"));
 byId("videos-filter").addEventListener("click", () => filterExamples("video"));
 
 async function replaceVideo(fields) {
-  const start = byId("video-start");
-  const duration = byId("video-length");
-  if (!start.reportValidity() || !duration.reportValidity()) return;
-  fields.set("start", start.value || "0");
-  if (duration.value) fields.set("duration", duration.value);
+  if (!fullVideo.checked) {
+    const start = byId("video-start");
+    const duration = byId("video-length");
+    if (!start.reportValidity() || !duration.reportValidity()) return;
+    fields.set("start", start.value || "0");
+    if (duration.value) fields.set("duration", duration.value);
+  }
   if (source.file) fields.set("video", source.file);
   else fields.set("example", source.example);
 
@@ -238,14 +246,21 @@ async function replaceVideo(fields) {
     if (job.state === "failed") throw new Error(job.error);
     if (job.state === "complete") {
       result = {video: job.result};
-      byId("status").textContent = `已完成 ${job.duration.toFixed(1)} 秒 · 单帧最多替换 ${job.people} 人`;
+      const scope = fullVideo.checked ? "完整视频" : "指定片段";
+      const status = [`${scope}共 ${job.frames} 帧`, `${Number(job.fps.toFixed(2))} 帧/秒`,
+                      `单帧最多替换 ${job.people} 人`];
+      if (job.empty_frames) status.push(`${job.empty_frames} 帧未检出人物，保留原画面`);
+      byId("status").textContent = status.join(" · ");
       showView("result");
       showOnMobile();
       return;
     }
     if (job.phase === "queued") working.textContent = "等待前一个任务完成…";
     else if (job.phase === "export") working.textContent = "正在导出 MP4…";
-    else working.textContent = `正在替换视频 · 已分析 ${job.analyzed}${job.total ? ` / ${job.total}` : ""} 帧`;
+    else {
+      const total = job.total >= job.analyzed && job.total ? ` / ${job.total}` : "";
+      working.textContent = `已分析 ${job.analyzed}${total} 帧 · 已合成 ${job.processed} 帧`;
+    }
     await new Promise((resolve) => setTimeout(resolve, 850));
   }
 }

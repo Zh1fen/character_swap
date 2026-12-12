@@ -124,7 +124,8 @@ legend { margin-bottom: 8px; padding: 0; }
 .video-example { display: grid; gap: 4px; align-content: center; min-height: 69px; padding: 9px 11px; background: var(--card); }
 .video-example strong { font-size: 13px; }
 .video-example small, #video-range label { color: var(--muted); font-size: 12px; }
-#video-range input { margin-top: 4px; }
+#clip-fields { margin-top: 8px; }
+#clip-fields input { margin-top: 4px; }
 
 @media (max-width: 950px) {
   .bar, .page { padding-inline: 25px; }

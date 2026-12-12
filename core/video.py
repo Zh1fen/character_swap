@@ -16,19 +16,21 @@ from .vision import segmentation_backend
 from .workbench import role_renderer
 
 
-def decode(path, start, duration, fps, crop=None, *, long_side=720):
+def decode(path, start, duration, fps=None, crop=None, *, long_side=720):
     capture = cv2.VideoCapture(str(path))
     try:
         src_fps = capture.get(cv2.CAP_PROP_FPS)
         if not np.isfinite(src_fps) or src_fps <= 0:
             raise ValueError(f"无法读取视频 {path}。")
         first = round(start * src_fps)
-        total = round(duration * fps) if duration is not None else None
-        capture.set(cv2.CAP_PROP_POS_FRAMES, first)
+        # 工作台按解码顺序读到 EOF。只有离线对照脚本会显式指定采样帧率。
+        total = max(1, round(duration * (fps or src_fps))) if duration is not None else None
+        if first:
+            capture.set(cv2.CAP_PROP_POS_FRAMES, first)
         index = first - 1
         frame_index = 0
         while total is None or frame_index < total:
-            frame_number = round((start + frame_index / fps) * src_fps)
+            frame_number = first + frame_index if fps is None else round((start + frame_index / fps) * src_fps)
             frame_index += 1
             while index < frame_number:
                 ok, frame = capture.read()
@@ -174,7 +176,6 @@ def encode(path, frames, fps, ffmpeg):
             raise RuntimeError("FFmpeg 导出视频失败。")
 
 
-VIDEO_FPS = 12
 BATCH_FRAMES = 24
 TRACK_CONTEXT = 3
 
@@ -277,14 +278,18 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
     backend = segmentation_backend()
     capture = cv2.VideoCapture(str(source))
     try:
-        length = capture.get(cv2.CAP_PROP_FRAME_COUNT) / max(1., capture.get(cv2.CAP_PROP_FPS))
+        fps = capture.get(cv2.CAP_PROP_FPS)
+        frame_count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
     finally:
         capture.release()
-    if not np.isfinite(length):
-        length = 0.
-    total = max(0, round(min(duration or float("inf"), max(0., length - start)) * VIDEO_FPS))
-    progress(phase="analysis", total=total)
-    frames = decode(source, start, duration, VIDEO_FPS, long_side=640)
+    if not np.isfinite(fps) or fps <= 0:
+        raise ValueError("无法读取视频帧率。")
+    # 容器标记的帧数有时只是估计值，仅用于进度显示，不能作为截断条件。
+    total = max(0, round(frame_count) - round(start * fps)) if np.isfinite(frame_count) else 0
+    if duration is not None:
+        total = min(total, max(1, round(duration * fps)))
+    progress(phase="analysis", total=total, fps=fps)
+    frames = decode(source, start, duration, long_side=640)
     renderers = {}
     max_people = count = without_people = 0
     previous = {}
@@ -351,12 +356,12 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
             first = next(stream)
         except StopIteration as error:
             raise ValueError("无法读取视频，或选中的起点已超出视频时长。") from error
-        encode(silent, chain((first,), stream), VIDEO_FPS, ffmpeg)
+        encode(silent, chain((first,), stream), fps, ffmpeg)
         progress(phase="export")
         ready = path / "result.mp4"
         _merge_audio(ffmpeg, source, silent, ready, start=start)
         ready.replace(destination)
     return {
-        "frames": count, "duration": count / VIDEO_FPS, "people": max_people,
+        "frames": count, "total": count, "fps": fps, "duration": count / fps, "people": max_people,
         "empty_frames": without_people, "segmenter": backend,
     }
