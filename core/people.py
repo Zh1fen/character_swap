@@ -162,11 +162,21 @@ def _merge_pose(primary, reference):
     if reference is not None:
         points = {_source_side(name) if use_opposite else name: value for name, value in reference.xy.items()}
         depth = {_source_side(name) if use_opposite else name: value for name, value in reference.z.items()}
+    for side in ("left", "right"):
+        wrist = f"{side}_wrist"
+        if wrist in primary and wrist in points and np.linalg.norm(primary[wrist] - points[wrist]) > .33 * reference.torso:
+            # 腕部换到另一处后，原来估计的手掌不能继续拿来定方向。
+            for name in (f"{side}_palm", f"{side}_fingertip"):
+                points.pop(name, None)
     points.update(primary)
-    if not set(JOINTS) <= points.keys():
+    # 下半身被遮住时，只用已定位的上半身，保留抬手等实际可见的动作。
+    upper_body = {name for name in JOINTS if not name.endswith(("knee", "ankle"))}
+    if not upper_body <= points.keys():
         return reference
     pose = Pose(points, {name: depth.get(name, 0.) for name in JOINTS}, "rtmw-l")
     if pose.torso < 8:
+        return reference
+    if not pose.has_legs and pose.midpoint("hip")[1] - pose.midpoint("shoulder")[1] < .65 * pose.torso:
         return reference
     down = (pose.midpoint("hip") - pose.midpoint("shoulder")) / pose.torso
     across = np.array([down[1], -down[0]])
@@ -174,6 +184,11 @@ def _merge_pose(primary, reference):
     hip = np.dot(points["left_hip"] - points["right_hip"], across)
     # 背向镜头时，解剖学左肩投影到画面左侧。侧身时左右点靠近，保留原素材角度。
     rear = shoulder < -.23 * pose.torso and hip < -.10 * pose.torso
+    eyes = [points.get(f"{side}_eye") for side in ("left", "right")]
+    if all(point is not None for point in eyes):
+        # 背身回头常看不清远侧眼睛，髋线也可能缩成一点。双眼几乎重合时提高肩线的权重。
+        distant_eye = np.linalg.norm(eyes[0] - eyes[1]) < .065 * pose.torso
+        rear |= distant_eye and shoulder < -.42 * pose.torso and hip < .045 * pose.torso
     return replace(pose, back_facing=bool(rear))
 
 
@@ -192,6 +207,8 @@ def _foot_contacts(pose, mask):
         return None
     if pose.inverted:
         return _hand_contacts(pose, mask)
+    if not pose.has_legs:
+        return pose
     points = dict(pose.xy)
     height, width = mask.shape
     for side, other in (("left", "right"), ("right", "left")):
@@ -263,7 +280,7 @@ def _cover_extremities(mask, pose):
     for side in ("left", "right"):
         for end, anchor in (("palm", "wrist"), ("toe", "ankle")):
             name = f"{side}_{end}"
-            if name not in pose.xy:
+            if name not in pose.xy or f"{side}_{anchor}" not in pose.xy:
                 continue
             x, y = np.rint(pose.xy[name]).astype(int)
             reach = max(3, round(pose.torso * (.10 if end == "toe" else .055)))
@@ -304,7 +321,7 @@ def _raised_foot_prompts(people, shape):
     height, width = shape
     for index, person in enumerate(people):
         pose = person.pose
-        if pose is None:
+        if pose is None or not pose.has_legs:
             continue
         for side, other in (("left", "right"), ("right", "left")):
             ankle = pose.xy[f"{side}_ankle"]
@@ -316,8 +333,8 @@ def _raised_foot_prompts(people, shape):
                 continue
             direction = np.sign(toe[0] - ankle[0])
             edges = ankle[0] + np.array([-.14, .62]) * direction * pose.torso
-            top = min(heel[1], ankle[1] - .38 * pose.torso)
-            bottom = ankle[1] + .24 * pose.torso
+            top = min(heel[1], ankle[1] - .42 * pose.torso)
+            bottom = ankle[1] + .28 * pose.torso
             box = np.rint([edges.min(), top, edges.max(), bottom]).astype(int)
             box = np.clip(box, 0, [width, height, width, height])
             if box[2] - box[0] >= 10 and box[3] - box[1] >= 10:

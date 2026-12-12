@@ -90,7 +90,37 @@ def observations(rgb, box, mask):
     inside = (xx >= 0) & (xx < width) & (yy >= 0) & (yy < height)
     nearby = distance[yy.clip(0, height - 1), xx.clip(0, width - 1)] <= margin
     reliable = inside & nearby & (scores >= MIN_SCORE)
+    # 掩码被袖口或另一只手切断时，仍可依靠同一条手臂的连续轨迹补回高置信点。
+    shoulders = locations[[BODY["left_shoulder"], BODY["right_shoulder"]]].mean(axis=0)
+    hips = locations[[BODY["left_hip"], BODY["right_hip"]]].mean(axis=0)
+    torso = np.linalg.norm(hips - shoulders)
+    if torso >= 12 and hips[1] - shoulders[1] >= .55 * torso:
+        for side in ("left", "right"):
+            shoulder, elbow, wrist = (BODY[f"{side}_{joint}"] for joint in ("shoulder", "elbow", "wrist"))
+            arm = [shoulder, elbow, wrist]
+            if reliable[arm].all() or not reliable[shoulder] or not inside[arm].all():
+                continue
+            start, middle, end = locations[arm]
+            if not (end[1] < start[1] - .42 * torso and np.min(scores[arm]) >= .49):
+                continue
+            lengths = np.linalg.norm(np.diff(locations[arm], axis=0), axis=1)
+            if np.any((lengths < .17 * torso) | (lengths > .86 * torso)):
+                continue
+            path = np.vstack((np.linspace(start, middle, 12), np.linspace(middle, end, 12)))
+            x, y = np.rint(path).astype(int).T
+            path_distance = distance[y, x]
+            if path_distance[-1] <= .23 * torso and np.mean(path_distance <= .085 * torso) >= .68:
+                reliable[arm] = True
     points = {name: locations[index] for name, index in BODY.items() if reliable[index]}
+    # 只在已有大部分上身锚点、且下半身确实缺失时，容许髋点落到前排的窄遮挡带。
+    upper = [index for name, index in BODY.items() if name.endswith(("shoulder", "elbow", "wrist"))]
+    lower = [index for name, index in BODY.items() if name.endswith(("knee", "ankle"))]
+    if torso >= 12 and reliable[upper].all() and np.count_nonzero(reliable[lower]) < 2:
+        for side in ("left", "right"):
+            name = f"{side}_hip"
+            index = BODY[name]
+            if inside[index] and scores[index] >= .50 and distance[yy[index], xx[index]] <= .16 * torso:
+                points[name] = locations[index]
     for name, indices in DETAILS.items():
         good = [index for index in indices if reliable[index]]
         if good:

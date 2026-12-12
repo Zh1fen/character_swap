@@ -19,7 +19,8 @@ from core.people import (
     _merge_pose,
     find_people,
 )
-from core.vision import JOINTS, Pose
+from core.vision import JOINTS, Pose, inspect_pose
+from core.wholebody import BODY, observations
 
 
 class CompositeTests(unittest.TestCase):
@@ -254,6 +255,46 @@ class PeopleTests(unittest.TestCase):
         self.assertEqual(pose.estimator, "rtmw-l")
         self.assertTrue(pose.back_facing)
         self.assertEqual(pose.z["left_wrist"], .2)
+
+    def test_visible_upper_body_keeps_the_pose_when_legs_are_fully_occluded(self):
+        xy = {
+            "nose": (50, 18), "left_shoulder": (58, 31), "right_shoulder": (42, 32),
+            "left_elbow": (63, 19), "left_wrist": (71, 9),
+            "right_elbow": (36, 45), "right_wrist": (35, 53),
+            "left_hip": (54, 59), "right_hip": (46, 59),
+        }
+        pose = _merge_pose({name: np.array(point, dtype=float) for name, point in xy.items()}, None)
+        self.assertIsNotNone(pose)
+        self.assertFalse(pose.has_legs)
+        self.assertIn("left_wrist", pose.xy)
+        rgb = np.zeros((110, 100, 3), np.uint8)
+        mask = np.zeros(rgb.shape[:2], bool)
+        self.assertIs(_foot_contacts(pose, mask), pose)
+        preview = inspect_pose(rgb, mask, pose)
+        character = draw_character(pose, (100, 110), BUILTINS[0])
+        self.assertTrue(preview[9, 71].any())
+        self.assertGreater(character[42, 49, 3], 200)
+        self.assertFalse(character[79:, :, 3].any())
+
+    def test_recovers_a_raised_arm_with_a_gap_in_the_instance_mask(self):
+        mask = np.zeros((110, 100), bool)
+        mask[43:83, 32:63] = True
+        mask[25:44, 54:59] = True
+        mask[18:23, 54:59] = True
+        mask[25:35, 35:43] = True  # 附近另一块掩码，不能让不相连的手臂通过。
+        coordinates = {
+            "left_shoulder": (57, 47), "left_elbow": (56, 32), "left_wrist": (56, 13),
+            "right_shoulder": (39, 47), "right_elbow": (28, 35), "right_wrist": (22, 19),
+            "left_hip": (54, 75), "right_hip": (41, 75),
+        }
+        positions, scores = np.zeros((133, 2)), np.zeros(133)
+        for name, point in coordinates.items():
+            positions[BODY[name]] = point
+            scores[BODY[name]] = .75
+        with patch("core.wholebody._predict", return_value=(positions, scores)):
+            points = observations(np.zeros((110, 100, 3), np.uint8), (22, 15, 70, 92), mask)
+        np.testing.assert_array_equal(points["left_wrist"], coordinates["left_wrist"])
+        self.assertNotIn("right_wrist", points)
 
     def test_only_grounded_foot_gets_a_contact_and_sole_aligns(self):
         xy = {name: np.array([50., 20.]) for name in JOINTS}

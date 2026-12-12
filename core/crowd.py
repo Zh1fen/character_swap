@@ -125,9 +125,10 @@ def occluded_floor(person, people, shape):
         hip = pose.midpoint("hip")
         if hip[1] - pose.midpoint("shoulder")[1] < .62 * pose.torso:
             return None
-        leg_span = max(np.linalg.norm(pose.xy[side + "_ankle"] - hip) for side in ("left", "right"))
-        if leg_span >= .90 * pose.torso:
-            return None
+        if pose.has_legs:
+            leg_span = max(np.linalg.norm(pose.xy[side + "_ankle"] - hip) for side in ("left", "right"))
+            if leg_span >= .90 * pose.torso:
+                return None
     elif height < (right - left) * 1.15:
         return None
 

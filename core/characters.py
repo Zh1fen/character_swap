@@ -47,7 +47,7 @@ def draw_character(pose: Pose, size: tuple[int, int], title: str) -> np.ndarray:
     front = "left" if rear == "right" else "right"
     arm(rear, shade)
 
-    for side in (rear, front):
+    for side in (rear, front) if pose.has_legs else ():
         hip, knee, ankle = [p[f"{side}_{part}"] for part in ("hip", "knee", "ankle")]
         capsule(hip, knee, .26, shade if side == rear else main)
         capsule(knee, ankle, .23, main)

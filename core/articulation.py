@@ -255,9 +255,11 @@ def _body_layer(rig, target, size, mirror, scale):
     down = _unit(target.midpoint("hip") - dst)
     across = _cross(down) * (-1 if mirror else 1)
     spans = [np.linalg.norm(pose.xy["left_shoulder"] - pose.xy["right_shoulder"]) for pose in (art, target)]
-    shape_scale = np.clip(.60 + .40 * spans[1] / max(spans[0] * scale, 1), .75, 1.13)
+    # 侧身时肩线缩短。躯干跟随这个投影，头部保持接近素材的原宽。
+    ratio = spans[1] / max(spans[0] * scale, 1)
+    shape_scale = float(np.clip(.38 + .60 * ratio, .55, 1.08))
     basis = np.column_stack((source_down, _cross(source_down)))
-    transform = np.column_stack((down * scale, across * scale * shape_scale)) @ basis.T
+    transform = np.column_stack((down, across)) @ basis.T * scale
     inverse = np.linalg.inv(transform)
     plate = rig.rear_torso if target.back_facing and rig.rear_torso is not None else rig.torso
     head = target.xy["nose"]
@@ -284,7 +286,11 @@ def _body_layer(rig, target, size, mirror, scale):
     for _ in range(10):
         weight = _smooth_step(point / head_axis)
         point = along - axial_shift * weight
-    map_x, map_y = sx - shift[0] * weight, sy - shift[1] * weight
+    body_width = shape_scale + (1 - shape_scale) * weight
+    lateral = (sx - src[0]) * basis[0, 1] + (sy - src[1]) * basis[1, 1]
+    lateral_shift = (lateral - np.dot(shift, basis[:, 1]) * weight) / body_width - lateral
+    map_x = sx - source_down[0] * axial_shift * weight + basis[0, 1] * lateral_shift
+    map_y = sy - source_down[1] * axial_shift * weight + basis[1, 1] * lateral_shift
     plate, ratio = prefilter_sprite(plate, scale * min(1., shape_scale))
     if ratio is not None:
         map_x = (map_x + .5) * ratio[0] - .5
@@ -305,7 +311,7 @@ def _lock_contact(layer, contact, torso):
     return cv2.warpAffine(layer, matrix, layer.shape[1::-1]), shift
 
 
-def _limb(canvas, joints, widths, texture, *, fade_root=False):
+def _limb(canvas, joints, widths, texture, *, fade_root=False, calf=False):
     """按像素到两段目标骨骼的距离渲染弯曲肢体，关节处平滑相接。"""
     height, width = canvas.shape[:2]
     directions = [_unit(b - a) for a, b in pairwise(joints)]
@@ -328,6 +334,9 @@ def _limb(canvas, joints, widths, texture, *, fade_root=False):
         radial = np.hypot(across, along - t * length)
         tone = _smooth_step(t)
         w = widths[index] * (1 - tone) + widths[index + 1] * tone
+        if calf and index == 1:
+            # 小腿在靠膝侧有肌腹，宽度在踝部才回到素材的接头宽度。
+            w += widths[index] * .36 * (27 / 4) * t * (1 - t) ** 2
         distances.append(radial - w)
         longitudinal.append((t + index) * (texture.shape[0] - 1) / 2)
         transverse.append((across / w * .5 + .5).clip(0, 1) * (texture.shape[1] - 1))
@@ -349,6 +358,37 @@ def _limb(canvas, joints, widths, texture, *, fade_root=False):
     _over(canvas[y0:y1, x0:x1], np.concatenate((rgb * alpha, alpha), axis=2))
 
 
+def _folded_across_body(target, side, down):
+    other = "right" if side == "left" else "left"
+    if f"{side}_contact" in target.xy or f"{other}_contact" not in target.xy or target.inverted:
+        return False
+    hip, knee, ankle = (target.xy[f"{side}_{joint}"] for joint in LEGS)
+    partner = target.xy[f"{other}_hip"]
+    across = _unit(partner - hip)
+    return (
+        np.dot(knee - hip, down) > .20 * target.torso
+        and np.dot(knee - ankle, down) > .28 * target.torso
+        and np.dot(ankle - hip, across) > .57 * np.linalg.norm(partner - hip)
+        and np.dot(ankle - target.midpoint("hip"), down) < .49 * target.torso
+    )
+
+
+def _terminal_direction(toe, heel, ankle, scale, stance, default):
+    direction = toe - heel
+    if stance and direction[1] > 0 and abs(direction[0]) < direction[1] * .78:
+        # 脚尖朝镜头时把侧视素材压短、展宽，再沿地面透视方向放置。
+        stride = direction[0] if abs(direction[0]) >= .02 * scale else default[0]
+        pitch = abs(stride) * 1.45
+        return np.array([stride, min(direction[1], pitch)]), .72
+    if stance:
+        pitch = abs(direction[0]) * .68
+        direction = np.array([direction[0], np.clip(direction[1], -pitch, pitch)])
+    else:
+        # 悬空鞋的方向优先从踝到脚尖，避免近重合或误定位的脚跟翻转鞋面。
+        direction = .4 * direction + .6 * (toe - ankle)
+    return direction, 1.
+
+
 def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     body_scale = float(np.clip(target.torso / rig.pose.torso, .04, 6))
     canvas = np.zeros((size[1], size[0], 4), np.float32)
@@ -357,6 +397,26 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     # 照片里的脸明显偏向另一侧时，镜像素材并交换左右配件。
     mirror = bool(not (target.back_facing and rig.rear_torso is not None) and rig.facing * lateral < -.17 * target.torso)
     near, far = sorted(SIDES, key=lambda s: target.z[f"{s}_shoulder"] + target.z[f"{s}_hip"])
+
+    palm_tips = [target.xy.get(f"{side}_fingertip") for side in SIDES]
+    palms = [target.xy.get(f"{side}_palm") for side in SIDES]
+    wrists = [target.xy[f"{side}_wrist"] for side in SIDES]
+    hands_together = (
+        all(point is not None for point in (*palm_tips, *palms))
+        and np.linalg.norm(palm_tips[0] - palm_tips[1]) < .10 * target.torso
+        and np.linalg.norm(palms[0] - palms[1]) < .19 * target.torso
+        and np.linalg.norm(wrists[0] - wrists[1]) < .42 * target.torso
+        and np.dot(*[_unit(tip - wrist) for tip, wrist in zip(palm_tips, wrists, strict=True)]) > .6
+    )
+
+    open_hand = None
+    if hands_together:
+        # 两掌用同一展开素材互相镜像，手指指向照片里两只手的共同接触点。
+        hands = [key for key in ("left_shoulder", "right_shoulder") if key in rig.terminals]
+        if len(hands) == 2:
+            open_hand = max(hands, key=lambda part: np.linalg.norm(
+                rig.terminals[part][2] - rig.terminals[part][1]))
+    raised = [side for side in (far, near) if target.has_legs and _folded_across_body(target, side, down)]
 
     def limb(side, chain, front=False):
         art_side = SIDES[1 - SIDES.index(side)] if mirror else side
@@ -368,8 +428,10 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
         widths = target.torso * (.55 * preset + .45 * material)
         texture = rig.textures[key][:, ::-1] if mirror else rig.textures[key]
         layer = None
-        if key in rig.terminals:
-            sprite, start, tip, unit = rig.terminals[key]
+        terminal_key = open_hand if chain == ARMS and open_hand is not None else key
+        terminal_mirror = mirror ^ (terminal_key != key)
+        if terminal_key in rig.terminals:
+            sprite, start, tip, unit = rig.terminals[terminal_key]
             end = joints[-1]
             length_scale = None
             scale = float(np.clip(target.torso / unit, .04, 6)) * (.85 if chain == LEGS else 1)
@@ -383,6 +445,11 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                     if .07 * target.torso <= length <= .36 * target.torso:
                         direction = (fingertip - end) * .7 + direction * .3
                         length_scale = np.clip(length / max(np.linalg.norm(tip - start), 1), scale * .65, scale * 1.30)
+                if open_hand is not None:
+                    direction = np.mean(palm_tips, axis=0) - end
+                    length_scale = np.clip(np.linalg.norm(direction) / max(np.linalg.norm(tip - start), 1),
+                                           scale * .65, scale * 1.48)
+                    scale *= .77
                 if contact is not None:
                     outward = np.sign(end[0] - target.midpoint("shoulder")[0])
                     spread = direction[0] if abs(direction[0]) >= .03 * target.torso else .12 * target.torso * outward
@@ -397,43 +464,45 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                 length = float(np.linalg.norm(toe - end)) if toe is not None else 0
                 if toe is not None and .04 * target.torso <= length <= .45 * target.torso:
                     length_scale = float(np.clip(length / max(np.linalg.norm(tip - start), 1), scale * .65, scale * 1.45))
-                    if abs(direction[1]) > abs(direction[0]) * 1.2:
-                        # 脚尖朝镜头时二维连线可能近乎竖直。展宽脚掌，同时略下移保证仍贴近接触点。
-                        lateral = direction[0] if abs(direction[0]) > .025 * target.torso else default[0]
-                        direction = np.array([lateral, np.clip(direction[1], -abs(lateral), abs(lateral))])
-                        end = end + [0, np.clip((toe[1] - end[1]) * .35, 0, .045 * target.torso)]
-                    if grounded:
-                        # 支撑脚的透视投影可以变短，但鞋掌不随关键点噪声竖起来。
-                        stride = direction[0]
-                        if abs(stride) < .045 * target.torso:
-                            stride = default[0]
-                        slope = abs(stride) * .58
-                        direction = np.array([stride, np.clip(direction[1], -slope, slope)])
+                    direction, foreshortening = _terminal_direction(
+                        toe, heel, end, target.torso, grounded, default)
+                    if foreshortening < 1:
+                        length_scale *= foreshortening
+                        scale *= 1.20
+                    if side in raised:
+                        # 屈膝交叉时脚掌略向脚尖延伸，读得出脚贴在另一侧大腿上。
+                        direction = toe - end
+                        length_scale = max(length_scale, scale * .97)
                 else:
                     direction = default
             if np.linalg.norm(direction) < target.torso * .035:
                 direction = joints[-1] - joints[-2] if chain == ARMS else down
             layer = _affine(sprite, start, tip, end, end + direction, scale, size,
-                            mirror=mirror, length_scale=length_scale)
+                            mirror=terminal_mirror, length_scale=length_scale)
             if contact is not None:
                 layer, shift = _lock_contact(layer, contact, target.torso)
                 joints[-1] += shift
-        _limb(canvas, joints, np.maximum(widths, 1.25), texture, fade_root=front)
+        _limb(canvas, joints, np.maximum(widths, 1.25), texture, fade_root=front, calf=chain == LEGS)
         if layer is not None:
             _over(canvas, layer)
 
-    # 用相对深度确定遮挡。腿在身体下方，伸到胸口前的手臂在躯干上方。
-    for side in (far, near):
-        limb(side, LEGS)
+    # 抬脚贴到另一侧大腿时，弯腿和脚应遮住腹部下缘及支撑腿。
+    leg_order = sorted((far, near), key=lambda side: target.z.get(f"{side}_knee", 0.), reverse=True)
+    for side in leg_order:
+        if target.has_legs and side not in raised:
+            limb(side, LEGS)
     forward = [side for side in (far, near)
-               if side == near or target.z[f"{side}_wrist"] < target.z[f"{side}_shoulder"] - .035]
+               if hands_together or side == near or target.z[f"{side}_wrist"] < target.z[f"{side}_shoulder"] - .035]
     for side in SIDES:
         if side not in forward:
             limb(side, ARMS)
     _over(canvas, _body_layer(rig, target, size, mirror, body_scale))
+    for side in raised:
+        limb(side, LEGS, front=True)
     for side in forward:
         limb(side, ARMS, front=True)
-    attachment_points = [target.xy[f"{side}_{key}"] for side in SIDES for key in ("shoulder", "hip", "elbow", "knee")]
+    attachment_points = [target.xy[name] for side in SIDES for joint in ("shoulder", "hip", "elbow", "knee")
+                         if (name := f"{side}_{joint}") in target.xy]
     soften_outline(canvas, float(np.clip(.46 + .0059 * target.torso, .57, 1.28)),
                     joints=attachment_points, extent=max(5., .15 * target.torso))
     contacts = [(target.xy[key], width) for side in SIDES

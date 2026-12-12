@@ -58,6 +58,10 @@ class Pose:
         return float(np.linalg.norm(self.midpoint("shoulder") - self.midpoint("hip")))
 
     @property
+    def has_legs(self) -> bool:
+        return all(f"{side}_{joint}" in self.xy for side in ("left", "right") for joint in ("knee", "ankle"))
+
+    @property
     def inverted(self) -> bool:
         return bool(self.midpoint("shoulder")[1] - self.midpoint("hip")[1] > .58 * self.torso)
 
@@ -207,6 +211,8 @@ def inspect_pose(rgb: np.ndarray, mask: np.ndarray, pose: Pose | None) -> np.nda
     if pose is None:
         return preview
     for start, end in SKELETON:
+        if start not in pose.xy or end not in pose.xy:
+            continue
         cv2.line(preview, tuple(pose.xy[start].astype(int)), tuple(pose.xy[end].astype(int)),
                  (245, 213, 92), 2, cv2.LINE_AA)
     for side in ("left", "right"):
