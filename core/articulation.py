@@ -12,6 +12,7 @@ from .composite import (
     soften_outline,
     warp_sprite,
 )
+from .skinning import limb_mesh, skin_limb
 from .vision import Pose, facing_score
 
 ARMS = ("shoulder", "elbow", "wrist")
@@ -307,7 +308,27 @@ def _lock_contact(layer, contact, torso):
 
 
 def _limb(canvas, joints, widths, texture, *, fade_root=False, calf=False):
-    """按像素到两段目标骨骼的距离渲染弯曲肢体，关节处平滑相接。"""
+    """网格即将折叠时，在同一底图上分别渲染，按投影压缩程度平滑切换。"""
+    mesh = limb_mesh(joints, widths, calf)
+    if mesh is not None:
+        if mesh.weight < 1:
+            pad = 2 * max(widths) + 3
+            x, y = np.maximum(np.floor(joints.min(axis=0) - pad), 0).astype(int)
+            right, bottom = np.minimum(np.ceil(joints.max(axis=0) + pad), canvas.shape[1::-1]).astype(int)
+            if right <= x or bottom <= y:
+                return
+            patch = canvas[y:bottom, x:right]
+            fallback = patch.copy()
+            _distance_limb(fallback, joints - np.array([x, y], np.float32), widths, texture, fade_root, calf)
+        if skin_limb(canvas, mesh, widths, texture, calf=calf, fade_root=fade_root):
+            if mesh.weight < 1:
+                cv2.addWeighted(patch, mesh.weight, fallback, 1 - mesh.weight, 0, dst=patch)
+            return
+    _distance_limb(canvas, joints, widths, texture, fade_root, calf)
+
+
+def _distance_limb(canvas, joints, widths, texture, fade_root, calf):
+    """两段骨骼的距离场并集，适合远景、重叠和极短的投影。"""
     height, width = canvas.shape[:2]
     directions = [_unit(b - a) for a, b in pairwise(joints)]
     bend = np.clip((1 - np.dot(*directions)) * .5, 0., 1.)

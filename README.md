@@ -66,15 +66,23 @@ python app.py
 ## 课程项目分工计划
 
 - 成员 A 负责人体感知和场景理解。维护 `core/people.py`、`core/vision.py`、`core/wholebody.py` 和 `core/video.py` 中的人物关联与姿态稳定逻辑。用多人交叉、转身和快速运动片段检查漏检、身份错配和关节抖动。
-- 成员 B 负责角色迁移和视觉合成。维护 `core/materials.py`、`core/articulation.py`、`core/composite.py`、`core/inpainting.py`、视频渲染和 `web/`。用同一批素材对照关节变形、脚底滑动和背景残影。
+- 成员 B 负责角色迁移和视觉合成。维护 `core/materials.py`、`core/articulation.py`、`core/skinning.py`、`core/composite.py`、`core/inpainting.py`、视频渲染和 `web/`。用同一批素材对照关节变形、脚底滑动和背景残影。
 - 两个模块通过 `core.people.Person` 交接每帧的检测框、人物掩码、移除区域与姿态。感知输出由 `core.workbench.role_renderer` 消费，视频由 `core.video.replace_video` 串联。实验时固定输入片段和角色，分别保存感知结果与合成结果，便于定位问题。
 
 ## 如何处理
 
 1. [Faster R-CNN MobileNetV3 FPN](https://docs.pytorch.org/vision/0.22/models/generated/torchvision.models.detection.fasterrcnn_mobilenet_v3_large_fpn.html) 找出照片里的候选人物。SAM 2.1 或 SAM 3 Tracker 为每个框生成独立掩码，并在整张照片上复用图像特征。高度重叠的局部掩码会合并。紧贴原人物的背包和挎包一并分割清除。对明显抬高且屈膝的脚，会用踝部位置增加一次鞋子分割。多人密集重叠时，扩大碰到上边界的检测框重新分割，再用轻量的人物语义模型补充已经连到人物的漏分区域。
 2. [RTMW-L WholeBody](https://github.com/open-mmlab/mmpose/blob/main/configs/wholebody_2d_keypoint/rtmpose/cocktail14/rtmw_cocktail14.md) 从原图裁剪中估计 133 个关键点。用实例掩码检查关键点归属，搭配 [MediaPipe Pose](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) 补齐低置信关节和相对深度。RTMW-L 使用 256×192 的官方 ONNX 导出，在 CPU 上运行。首次使用会下载约 203 MiB 的 SDK 压缩包，缓存为 `models/rtmw-l-256.onnx`。
-3. 「跟随原图姿态」沿骨架摆放内置角色。自定义角色按肩、髋和头部锚点变换躯干，按手掌和指尖对齐手部，支撑脚的鞋底对齐照片中的接触点。肘、膝用平滑的轮廓过渡连接各段肢体，合成时只在轮廓附近处理边缘。倒立时用手掌下沿确定支撑，避免把腾空的鞋底当成地面。带背面重建配置的素材会为背朝镜头的人切换到简化的背部贴图。「保留素材姿态」对素材整图进行等比放置，小尺寸角色先对预乘 Alpha 素材做面积采样，用原图支撑脚确定高度和中心。单脚支撑时会限制素材的站距，并在素材脚底加接触阴影。若后排角色的脚被挡住，可用前排可见脚底估计摆放高度。关节不足的人也会按素材姿态放置。
+3. 「跟随原图姿态」沿骨架摆放内置角色。自定义角色按肩、髋和头部锚点变换躯干，按手掌和指尖对齐手部，支撑脚的鞋底对齐照片中的接触点。每条手臂和腿各用一条连续的二维网格变形，合成时只在轮廓附近处理边缘。倒立时用手掌下沿确定支撑，避免把腾空的鞋底当成地面。带背面重建配置的素材会为背朝镜头的人切换到简化的背部贴图。「保留素材姿态」对素材整图进行等比放置，小尺寸角色先对预乘 Alpha 素材做面积采样，用原图支撑脚确定高度和中心。单脚支撑时会限制素材的站距，并在素材脚底加接触阴影。若后排角色的脚被挡住，可用前排可见脚底估计摆放高度。关节不足的人也会按素材姿态放置。
 4. 按人物在画面中的底边高度估算前后顺序。合并所有原人物掩码后，用 [LaMa](https://github.com/advimman/lama) 一次补全背景，只回写换完角色后仍露出的区域，并在扩出的背景边缘做羽化。同一张照片换角色时复用补好的背景。设置里可切回 OpenCV Telea 做对照。
+
+### 自定义角色的四肢如何变形
+
+1. `core/articulation.py` 把肩、肘、腕或髋、膝、踝三处的截面展开成一条纹理。相邻两段使用同一条关节截面。
+2. `core/skinning.py` 根据两根骨骼在画面中的方向和投影长度确定内外轮廓，用相切的有理二次曲线连接转弯处。每条肢体有 21 个截面、40 个三角形。逐行求出每个三角形覆盖的像素，在三角形内插值贴图坐标，一次采样得到颜色。
+3. 当关节半径接近 3.5 像素、骨骼朝镜头缩短或发生大幅反折时，逐渐过渡到两段距离场的平滑并集。三角形翻转时直接使用距离场。躯干、手掌和脚掌仍独立对齐。这一处理只用于自定义角色的「跟随原图姿态」模式。
+
+### 局限与首次运行
 
 距离很远、只露出很小部分的人可能漏检。对单张素材采用二维关节投影。被手臂挡住的躯干通过同区域纹理补全，侧身及背面仍受素材原视角限制。大块遮挡后面的纹理和线条根据可见背景推测，阴影和复杂遮挡仍可能留下痕迹。LaMa 首次使用会下载约 196 MiB 的 TorchScript 权重，程序会按 [IOPaint 上游校验值](https://github.com/Sanster/IOPaint/blob/main/iopaint/model/lama.py) 核验。也可以把上游权重放到 `models/big-lama.pt`。
 
