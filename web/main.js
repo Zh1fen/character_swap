@@ -1,10 +1,12 @@
 const byId = (id) => document.getElementById(id);
 const canvas = byId("canvas");
 const canvasImage = byId("canvas-image");
+const canvasVideo = byId("canvas-video");
 const fileInput = byId("photo-file");
 const roleSelect = byId("role");
 const run = byId("run");
 const exampleList = byId("example-list");
+const videoList = byId("video-example-list");
 const tabs = [...document.querySelectorAll("[data-view]")];
 const labels = {
   original: "原图", result: "人物替换结果", direct: "直接覆盖结果",
@@ -33,69 +35,95 @@ function setIssue(message = "") {
 }
 
 function showView(view) {
-  const url = view === "original" ? source?.preview : result?.images[view];
+  const video = source?.kind === "video";
+  const url = view === "original" ? source?.preview : video ? result?.video : result?.images[view];
   for (const tab of tabs) {
     const selected = tab.dataset.view === view;
+    tab.hidden = video && !["original", "result"].includes(tab.dataset.view);
     tab.setAttribute("aria-selected", selected);
     tab.tabIndex = selected ? 0 : -1;
-    tab.disabled = tab.dataset.view !== "original" && !result;
+    tab.disabled = tab.hidden || (tab.dataset.view !== "original" && !result);
     if (selected) canvas.setAttribute("aria-labelledby", tab.id);
   }
-  canvasImage.hidden = !url;
+  canvasImage.hidden = video || !url;
+  canvasVideo.hidden = !video || !url;
   byId("empty").hidden = Boolean(url);
-  if (url) {
-    canvasImage.alt = labels[view];
-    canvasImage.src = url;
-  } else {
+  if (video && url) {
+    canvasVideo.setAttribute("aria-label", view === "original" ? "原视频" : "替换视频");
+    if (canvasVideo.getAttribute("src") !== url) canvasVideo.src = url;
     canvasImage.removeAttribute("src");
+  } else {
+    if (canvasVideo.hasAttribute("src")) {
+      canvasVideo.pause();
+      canvasVideo.removeAttribute("src");
+      canvasVideo.load();
+    }
+    if (url) {
+      canvasImage.alt = labels[view];
+      canvasImage.src = url;
+    } else {
+      canvasImage.removeAttribute("src");
+    }
   }
   const download = byId("download");
   download.hidden = view === "original" || !url;
   if (!download.hidden) {
     download.href = url;
-    download.download = `角色迁移-${labels[view]}.png`;
+    download.download = video ? "角色替换.mp4" : `角色迁移-${labels[view]}.png`;
   }
 }
 
 function syncControls() {
   run.disabled = busy || !source || !roleSelect.value;
   roleSelect.disabled = busy || !roles.length;
-  for (const id of ["upload", "refresh-roles", "pose-options", "repair-options"]) {
+  byId("video-range").hidden = source?.kind !== "video";
+  for (const id of ["upload", "refresh-roles", "pose-options", "repair-options", "video-range"]) {
     byId(id).disabled = busy;
   }
-  for (const button of exampleList.querySelectorAll("button")) {
+  for (const button of document.querySelectorAll("button[data-example]")) {
     button.disabled = busy;
   }
   byId("working").hidden = !busy;
   canvas.setAttribute("aria-busy", busy);
 }
 
-function selectPhoto(next) {
+function selectSource(next) {
   if (busy) return;
-  if (source?.file) URL.revokeObjectURL(source.preview);
+  filterExamples(next.kind);
+  const oldPreview = source?.file ? source.preview : null;
   source = next;
   result = null;
-  for (const button of exampleList.querySelectorAll("button")) {
-    button.setAttribute("aria-pressed", button.dataset.example === next.example);
+  for (const button of document.querySelectorAll("button[data-example]")) {
+    button.setAttribute("aria-pressed", button.dataset.kind === next.kind && button.dataset.example === next.example);
   }
+  byId("video-start").value = next.start ?? 0;
+  byId("video-length").value = next.length ?? "";
   byId("status").textContent = next.name;
   byId("dimensions").textContent = "";
   setIssue();
   showView("original");
+  if (oldPreview) URL.revokeObjectURL(oldPreview);
   syncControls();
+  if (next.kind === "video" && matchMedia("(max-width: 700px)").matches) {
+    byId("canvas").closest(".canvas-card").scrollIntoView({block: "start"});
+  }
 }
 
 function upload(file) {
   if (!file || busy) return;
-  if (file.size > 32 * 1024 * 1024) {
-    setIssue("照片最大支持 32 MB。");
+  const extension = file.name.toLowerCase().split(".").pop();
+  const isVideo = ["mp4", "webm", "mov", "m4v"].includes(extension);
+  const isPhoto = ["jpg", "jpeg", "png", "webp"].includes(extension);
+  if (!isVideo && !isPhoto) {
+    setIssue("请选择 JPG、PNG、WebP 照片或 MP4、WebM、MOV、M4V 视频。");
     return;
   }
-  if (file.type && !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-    setIssue("请选择 JPG、PNG 或 WebP 照片。");
+  const max = isVideo ? 256 : 32;
+  if (file.size > max * 1024 * 1024) {
+    setIssue(`文件最大支持 ${max} MB。`);
     return;
   }
-  selectPhoto({ file, name: file.name, preview: URL.createObjectURL(file) });
+  selectSource({kind: isVideo ? "video" : "photo", file, name: file.name, preview: URL.createObjectURL(file)});
 }
 
 function showRole() {
@@ -126,6 +154,7 @@ async function loadExamples() {
     button.type = "button";
     button.className = "example";
     button.dataset.example = example.id;
+    button.dataset.kind = "photo";
     button.setAttribute("aria-pressed", "false");
     const image = document.createElement("img");
     image.src = example.image;
@@ -134,7 +163,7 @@ async function loadExamples() {
     caption.textContent = example.name;
     button.append(image, caption);
     button.addEventListener("click", () => {
-      selectPhoto({ example: example.id, name: example.name, preview: example.image });
+      selectSource({kind: "photo", example: example.id, name: example.name, preview: example.image});
     });
     exampleList.append(button);
 
@@ -152,67 +181,101 @@ async function loadExamples() {
 }
 
 async function loadVideos() {
-  const status = byId("video-status");
-  const select = byId("video-choice");
-  const player = byId("video-player");
-  const original = byId("video-original");
-  const resultButton = byId("video-result");
-  const detail = byId("video-detail");
-  const credit = byId("video-credit");
-  try {
-    const videos = await request("/api/video-examples");
-    if (!videos.length) {
-      status.textContent = "服务器暂无视频示例。";
+  const videos = await request("/api/video-examples");
+  for (const video of videos) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.example = video.id;
+    button.dataset.kind = "video";
+    button.className = "example video-example";
+    button.setAttribute("aria-pressed", "false");
+    const name = document.createElement("strong");
+    name.textContent = video.name;
+    const duration = document.createElement("small");
+    duration.textContent = video.duration;
+    button.append(name, duration);
+    button.addEventListener("click", () => {
+      selectSource({kind: "video", example: video.id, name: video.name, preview: video.original,
+                    start: video.start, length: video.length});
+    });
+    videoList.append(button);
+    const credit = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = video.source;
+    link.textContent = `${video.name} · ${video.credit}`;
+    credit.append(link);
+    byId("credit-list").append(credit);
+  }
+  if (!videos.length) videoList.textContent = "暂无示例视频，可以上传自己的视频。";
+  syncControls();
+}
+
+function filterExamples(kind) {
+  const photos = kind === "photo";
+  byId("photos-filter").setAttribute("aria-pressed", photos);
+  byId("videos-filter").setAttribute("aria-pressed", !photos);
+  videoList.hidden = photos;
+  exampleList.hidden = !photos;
+}
+byId("photos-filter").addEventListener("click", () => filterExamples("photo"));
+byId("videos-filter").addEventListener("click", () => filterExamples("video"));
+
+async function replaceVideo(fields) {
+  const start = byId("video-start");
+  const duration = byId("video-length");
+  if (!start.reportValidity() || !duration.reportValidity()) return;
+  fields.set("start", start.value || "0");
+  if (duration.value) fields.set("duration", duration.value);
+  if (source.file) fields.set("video", source.file);
+  else fields.set("example", source.example);
+
+  const working = byId("working-text");
+  canvasVideo.pause();
+  working.textContent = source.file ? "正在上传视频…" : "正在提交视频…";
+  const submission = await request("/api/replace-video", {method: "POST", body: fields});
+  while (true) {
+    const job = await request(submission.job, {cache: "no-store"});
+    if (job.state === "failed") throw new Error(job.error);
+    if (job.state === "complete") {
+      result = {video: job.result};
+      byId("status").textContent = `已完成 ${job.duration.toFixed(1)} 秒 · 单帧最多替换 ${job.people} 人`;
+      showView("result");
+      showOnMobile();
       return;
     }
-    select.replaceChildren(...videos.map((video) => new Option(`${video.name} · ${video.duration}`, video.id)));
-    select.disabled = false;
-    original.disabled = false;
-
-    function showVideo(version = "original") {
-      const video = videos.find((item) => item.id === select.value);
-      const url = video[version];
-      if (!url) return;
-      original.setAttribute("aria-pressed", version === "original");
-      resultButton.setAttribute("aria-pressed", version === "result");
-      resultButton.disabled = !video.result;
-      detail.textContent = version === "result" ? "左边原片，右边黄色角色。" :
-        (video.result ? "可切换到黄色角色替换对照。" : "这段目前提供原片预览。");
-      credit.href = video.source;
-      credit.textContent = video.credit;
-      credit.hidden = false;
-      player.setAttribute("aria-label", `${video.name} · ${version === "result" ? "替换对照" : "原片"}`);
-      status.hidden = true;
-      player.hidden = false;
-      if (player.getAttribute("src") !== url) player.src = url;
-    }
-
-    player.addEventListener("error", () => {
-      status.textContent = "视频加载失败，请重新选择。";
-      status.hidden = false;
-    });
-    select.addEventListener("change", () => showVideo());
-    original.addEventListener("click", () => showVideo());
-    resultButton.addEventListener("click", () => showVideo("result"));
-    showVideo();
-  } catch (error) {
-    status.textContent = error.message;
+    if (job.phase === "queued") working.textContent = "等待前一个任务完成…";
+    else if (job.phase === "export") working.textContent = "正在导出 MP4…";
+    else working.textContent = `正在替换视频 · 已分析 ${job.analyzed}${job.total ? ` / ${job.total}` : ""} 帧`;
+    await new Promise((resolve) => setTimeout(resolve, 850));
   }
 }
 
-async function replacePhoto() {
+function showOnMobile() {
+  if (matchMedia("(max-width: 700px)").matches) {
+    canvas.closest(".canvas-card").scrollIntoView({
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      block: "start",
+    });
+  }
+}
+
+async function replaceSource() {
   if (busy || !source || !roleSelect.value) return;
   const fields = new FormData();
   fields.set("role", roleSelect.value);
   fields.set("mode", document.querySelector('[name="pose"]:checked').value);
   fields.set("repair", document.querySelector('[name="repair"]:checked').value);
-  if (source.file) fields.set("photo", source.file);
-  else fields.set("example", source.example);
-
   busy = true;
   setIssue();
   syncControls();
   try {
+    if (source.kind === "video") {
+      await replaceVideo(fields);
+      return;
+    }
+    byId("working-text").textContent = "正在检测、替换并修补背景";
+    if (source.file) fields.set("photo", source.file);
+    else fields.set("example", source.example);
     result = await request("/api/replace", { method: "POST", body: fields });
     const status = [`已替换 ${result.people} 人`];
     status.push(result.segmenter === "sam3" ? "SAM 3 分割" : "SAM 2.1 分割");
@@ -225,12 +288,7 @@ async function replacePhoto() {
     byId("status").textContent = status.join(" · ");
     byId("dimensions").textContent = `${result.width} × ${result.height}`;
     showView("result");
-    if (matchMedia("(max-width: 700px)").matches) {
-      byId("canvas").closest(".canvas-card").scrollIntoView({
-        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-        block: "start",
-      });
-    }
+    showOnMobile();
   } catch (error) {
     setIssue(error.message);
   } finally {
@@ -243,7 +301,7 @@ for (const tab of tabs) {
   tab.addEventListener("click", () => showView(tab.dataset.view));
 }
 document.querySelector(".tabs").addEventListener("keydown", (event) => {
-  const enabled = tabs.filter((tab) => !tab.disabled);
+  const enabled = tabs.filter((tab) => !tab.disabled && !tab.hidden);
   const current = enabled.indexOf(document.activeElement);
   const keys = {
     ArrowLeft: (current + enabled.length - 1) % enabled.length,
@@ -276,10 +334,20 @@ canvas.addEventListener("drop", (event) => {
   upload(event.dataTransfer.files[0]);
 });
 canvasImage.addEventListener("load", () => {
+  if (source?.kind !== "photo") return;
   byId("dimensions").textContent = `${canvasImage.naturalWidth} × ${canvasImage.naturalHeight}`;
 });
 canvasImage.addEventListener("error", () => {
+  if (source?.kind !== "photo") return;
   setIssue(result ? "无法读取该结果，请重新替换。" : "无法预览这张照片，请换一张图片。");
+});
+
+canvasVideo.addEventListener("loadedmetadata", () => {
+  const seconds = canvasVideo.duration;
+  if (Number.isFinite(seconds)) byId("dimensions").textContent = `${seconds.toFixed(1)} 秒`;
+});
+canvasVideo.addEventListener("error", () => {
+  if (source?.kind === "video") setIssue("此浏览器无法预览这个视频。仍可提交替换，结果会导出为 MP4。");
 });
 
 roleSelect.addEventListener("change", showRole);
@@ -287,10 +355,9 @@ byId("refresh-roles").addEventListener("click", () => {
   setIssue();
   loadRoles().catch((error) => setIssue(error.message));
 });
-run.addEventListener("click", replacePhoto);
+run.addEventListener("click", replaceSource);
 showView("original");
 syncControls();
-for (const load of [loadExamples, loadRoles]) {
+for (const load of [loadExamples, loadVideos, loadRoles]) {
   load().catch((error) => setIssue(error.message));
 }
-loadVideos();

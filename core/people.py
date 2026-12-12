@@ -363,13 +363,15 @@ def _refine_raised_feet(people, rgb, device, backend):
         people[index] = replace(person, mask=expanded)
 
 
-def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None) -> tuple[tuple[Person, ...], int]:
+def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None, allow_empty: bool = False) -> tuple[tuple[Person, ...], int]:
     import torch
 
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
     boxes, accessories = _boxes(rgb, device)
     if not boxes:
+        if allow_empty:
+            return (), 0
         raise ValueError("没有找到可替换的人物。")
     backend = backend or segmentation_backend()
     masks = iter(_mask_prompts(rgb, boxes + accessories, device, backend))
@@ -395,6 +397,8 @@ def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None) -> 
         else:
             people.append(Person(box, scoped, _local_pose(rgb, scoped, box)))
     if not people:
+        if allow_empty:
+            return (), len(boxes)
         raise ValueError("检测到人物，但没有得到可用的分割轮廓。")
     for box, mask in zip(accessories, masks, strict=True):
         _assign_accessory(people, mask, box)

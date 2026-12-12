@@ -31,19 +31,13 @@ python app.py
 - 把自定义角色图片放到 [roles/](roles/README.md)，再点「刷新素材目录」。推荐四肢分开的全身透明 PNG。程序会尝试自动找关节，也可通过同名 JSON 给卡通人物指定坐标。
 - 页面内置机器人、宇航员，以及海边战士式、河边树式、林间徒步、四人跑酷、街舞定格和舞台群舞等[真实示例照片](assets/README.md)。选择照片、角色和姿态后，点击「替换所有人物」。选择「保留素材姿态」时，已有透明通道的图片可以直接等比放置，无需角色关节标注。
 
-## 视频替换演示
+## 视频替换
 
-离线脚本支持固定机位、全身可见的单人短片。它会检查左右肢体在相邻帧的对应关系，过滤偶发跳点，并用其他帧里露出的背景清除原人物。导出的是原片在左、替换结果在右的无声 MP4。需要可以从命令行调用的 FFmpeg。
+在工作台的「示例素材」中切换到「视频」，或通过同一个上传入口选择 MP4、WebM、MOV、M4V（最大 256 MB）。然后选择角色、姿态和背景修补方式，点击「替换所有人物」。可以填写起始时间和处理时长，时长留空会处理到片尾。导出为保留原音轨的 MP4，结果与原片在同一预览区切换。浏览器对部分 MOV 编码无法预览时，仍可以提交处理。
 
-本地演示取自 Pexels 的 [Monochrome Video Of Person Dancing](https://www.pexels.com/video/monochrome-video-of-person-dancing-857070/)（原页面标注 CC0）。以 1280×720 版本为例，裁出舞者所在区域并输出 6.5 秒对照：
+视频以每秒 12 帧逐帧检测并分割人物，在连续帧按掩码重合度关联每个人，短窗口平滑肢体位置和左右对应关系。稳定镜头会利用邻帧里露出的画面补背景，背景变化较大时改用逐帧修补。处理较长视频会分批执行，网页持续显示进度。
 
-```bash
-.venv/bin/python -m scripts.replace_video dance-source.mp4 roles/dot-naiwa-0204.png \
-  outputs/video-demo/dance-result.mp4 --start 3.416666667 --duration 6.5 --fps 12 \
-  --crop 465 247 340 338 --reflective-floor
-```
-
-工作台的「视频示例」会列出本地已有的原片，并在生成对照后提供「替换对照」按钮。附加样片和对照放在 `outputs/video-samples/`，文件名见 `app.py` 中的 `VIDEO_EXAMPLES`。黑白单人舞的对照也可通过 `/demo/dance.mp4` 播放。地面有明显反光时可打开 `--reflective-floor` 绘制淡化的角色倒影。
+附加样片放在 `outputs/video-samples/`，文件名和来源见 `app.py` 中的 `VIDEO_EXAMPLES`。旧的黑白单人舞对照仍可通过 `/demo/dance.mp4` 播放。离线单人固定镜头也可使用 `.venv/bin/python -m scripts.replace_video --help` 导出左右对照。
 
 ## 如何处理
 

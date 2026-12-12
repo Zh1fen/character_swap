@@ -2,10 +2,7 @@
 
 import argparse
 import shutil
-import subprocess
-import warnings
 from dataclasses import replace
-from itertools import chain
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -16,145 +13,8 @@ from core.articulation import render_rig
 from core.composite import render_swap
 from core.materials import load_material, load_rig
 from core.people import _foot_contacts, find_people
+from core.video import _background, _recover_motion_edges, _stabilize, decode, encode
 from core.vision import segmentation_backend
-
-
-def decode(path, start, duration, fps, crop):
-    capture = cv2.VideoCapture(str(path))
-    try:
-        src_fps = capture.get(cv2.CAP_PROP_FPS)
-        if src_fps <= 0:
-            raise ValueError(f"无法读取视频 {path}。")
-        points = np.rint((start + np.arange(round(duration * fps)) / fps) * src_fps).astype(int)
-        if points.size == 0:
-            return
-        capture.set(cv2.CAP_PROP_POS_FRAMES, int(points[0]))
-        index = int(points[0]) - 1
-        for frame_number in points:
-            while index < frame_number:
-                ok, frame = capture.read()
-                if not ok:
-                    return
-                index += 1
-            view = frame
-            if crop is not None:
-                x, y, width, height = crop
-                if x + width > frame.shape[1] or y + height > frame.shape[0]:
-                    raise ValueError("裁剪区域超出了视频画面。")
-                view = frame[y:y + height, x:x + width]
-            height, width = view.shape[:2]
-            scale = min(1., 720 / max(height, width))
-            size = (max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2))
-            if size != (width, height):
-                view = cv2.resize(view, size, interpolation=cv2.INTER_AREA)
-            yield cv2.cvtColor(view, cv2.COLOR_BGR2RGB)
-    finally:
-        capture.release()
-
-
-def _window(index, count, radius):
-    return np.arange(index - radius, index + radius + 1).clip(0, count - 1)
-
-
-def _consistent_sides(poses):
-    """用整段的连接长度和关键点位移，修正转身时左右肢体短暂互换。"""
-    sides = ("left", "right")
-    for root, joints, details in (
-        ("shoulder", ("elbow", "wrist"), ("palm", "fingertip")),
-        ("hip", ("knee", "ankle"), ("heel", "toe")),
-    ):
-        axes = np.array([[[pose.xy[f"{side}_{joint}"] for joint in joints]
-                          for side in sides] for pose in poses])
-        candidates = np.stack((axes, axes[:, ::-1]), axis=1)
-        roots = np.array([[pose.xy[f"{side}_{root}"] for side in sides] for pose in poses])
-        torso = np.array([pose.torso for pose in poses])
-        length = np.linalg.norm(candidates[:, :, :, 0] - roots[:, None], axis=3) / torso[:, None, None]
-        penalty = np.sum(np.maximum(length - .93, 0) ** 2, axis=2) + np.array([0., .032])
-        choices = np.zeros((len(poses), 2), dtype=int)
-        cost = penalty[0]
-        for index in range(1, len(poses)):
-            delta = (candidates[index, None] - candidates[index - 1, :, None]) / torso[index]
-            move = np.linalg.norm(delta, axis=-1).mean(axis=(2, 3))
-            total = cost[:, None] + move + np.array([[0., .06], [.06, 0.]])
-            choices[index] = np.argmin(total, axis=0)
-            cost = total[choices[index], np.arange(2)] + penalty[index]
-        state = int(np.argmin(cost))
-        for index in range(len(poses) - 1, -1, -1):
-            if state:
-                pose = poses[index]
-                xy, z = pose.xy.copy(), pose.z.copy()
-                for side, other in (sides, sides[::-1]):
-                    for joint in (*joints, *details):
-                        key, source = f"{side}_{joint}", f"{other}_{joint}"
-                        xy.pop(key, None)
-                        if source in pose.xy:
-                            xy[key] = pose.xy[source]
-                        if source in pose.z:
-                            z[key] = pose.z[source]
-                poses[index] = replace(pose, xy=xy, z=z)
-            state = choices[index, state]
-    return poses
-
-
-def _stabilize(poses):
-    # 用中值抑制单帧跳点，再做短窗口加权。长窗口会把高抬手和落地的动作抹平。
-    poses = _consistent_sides(list(poses))
-    count = len(poses)
-    torso = np.array([pose.torso for pose in poses])
-    points = [{} for _ in poses]
-    frames = np.arange(count)
-    names = set.union(*(set(pose.xy) for pose in poses))
-    for name in sorted(names):
-        if name.endswith("_contact"):
-            continue
-        valid = np.array([index for index, pose in enumerate(poses) if name in pose.xy])
-        coordinates = np.array([poses[index].xy[name] for index in valid])
-        filled = np.array([np.interp(frames, valid, axis) for axis in coordinates.T]).T
-        median = np.array([np.median(filled[_window(index, count, 2)], axis=0) for index in frames])
-        relative_error = np.linalg.norm(median - filled, axis=1) / torso
-        corrected = np.where(relative_error[:, None] > .20, median, filled)
-        for index in frames:
-            if name not in poses[index].xy and np.min(np.abs(valid - index)) > 2:
-                continue
-            points[index][name] = np.average(corrected[_window(index, count, 1)], axis=0, weights=[1, 2, 1])
-    rear = np.array([pose.back_facing for pose in poses], dtype=float)
-    keys = tuple(poses[0].z)
-    result, weights = [], []
-    for index, pose in enumerate(poses):
-        near = _window(index, count, 2)
-        depth_window = np.array([[poses[j].z.get(name, 0.) for name in keys] for j in near])
-        result.append(replace(pose, xy=points[index], z=dict(zip(keys, np.median(depth_window, axis=0), strict=True))))
-        weights.append(float(np.average(rear[near], weights=[1, 2, 4, 2, 1])))
-    return result, weights
-
-
-def _background(frames, masks):
-    # 固定机位下，人物移开后的真实像素可用于重建这个位置的背景。
-    clean = np.empty(frames[0].shape, np.uint8)
-    observed = np.count_nonzero(~masks, axis=0)
-    missing = np.uint8(observed < 2)
-    # 分块限制临时浮点数组的大小。用上四分位数减弱地板移动反光的残影。
-    for begin in range(0, clean.shape[0], 16):
-        end = begin + 16
-        band = np.stack([frame[begin:end] for frame in frames]).astype(np.float32)
-        band[masks[:, begin:end]] = np.nan
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message="All-NaN slice encountered", category=RuntimeWarning)
-            estimate = np.nanpercentile(band, 75, axis=0)
-        clean[begin:end] = np.uint8(np.nan_to_num(estimate, nan=0))
-    return cv2.inpaint(clean, missing, 5, cv2.INPAINT_TELEA)
-
-
-def _recover_motion_edges(rgb, mask, background, torso):
-    """固定镜头中，用背景差异找回与人物相连的运动模糊边缘。"""
-    difference = np.max(cv2.absdiff(rgb, background), axis=2)
-    reach = max(4, round(.64 * torso))
-    distance = cv2.distanceTransform(1 - mask, cv2.DIST_L2, 5)
-    candidate = np.uint8(mask.astype(bool) | ((difference > 14) & (distance <= reach)))
-    bridge = cv2.morphologyEx(candidate, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
-    _, labels = cv2.connectedComponents(bridge | candidate)
-    owned = np.unique(labels[mask.astype(bool)])
-    return np.uint8(np.isin(labels, owned))
 
 
 def _reflection(role, ground):
@@ -202,24 +62,6 @@ def _compose(rgb, mask, pose, role, background, reflection):
     clean = repaired * (1 - removes_reflection) + background * removes_reflection
     clean = clean * (1 - reflected[:, :, 3:4] * visible) + reflected[:, :, :3] * visible * 255
     return np.uint8(np.rint(clean.clip(0, 255)))
-
-
-def encode(path, frames, fps, ffmpeg):
-    first = next(frames)
-    height, width = first.shape[:2]
-    command = [
-        ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pixel_format", "rgb24",
-        "-video_size", f"{width}x{height}", "-framerate", str(fps), "-i", "-",
-        "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path),
-    ]
-    with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
-        try:
-            for frame in chain([first], frames):
-                encoder.stdin.write(frame.tobytes())
-        finally:
-            encoder.stdin.close()
-        if encoder.wait():
-            raise RuntimeError("FFmpeg 导出视频失败。")
 
 
 def run(config):

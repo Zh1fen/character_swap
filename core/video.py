@@ -1,0 +1,362 @@
+"""对视频逐帧替换人物，按相邻画面稳定角色姿态和背景。"""
+
+import subprocess
+from dataclasses import replace
+from itertools import chain, islice
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
+
+from .composite import render_swap
+from .inpainting import inpaint_background
+from .people import _foot_contacts, find_people
+from .vision import segmentation_backend
+from .workbench import role_renderer
+
+
+def decode(path, start, duration, fps, crop=None, *, long_side=720):
+    capture = cv2.VideoCapture(str(path))
+    try:
+        src_fps = capture.get(cv2.CAP_PROP_FPS)
+        if not np.isfinite(src_fps) or src_fps <= 0:
+            raise ValueError(f"无法读取视频 {path}。")
+        first = round(start * src_fps)
+        total = round(duration * fps) if duration is not None else None
+        capture.set(cv2.CAP_PROP_POS_FRAMES, first)
+        index = first - 1
+        frame_index = 0
+        while total is None or frame_index < total:
+            frame_number = round((start + frame_index / fps) * src_fps)
+            frame_index += 1
+            while index < frame_number:
+                ok, frame = capture.read()
+                if not ok:
+                    return
+                index += 1
+            view = frame
+            if crop is not None:
+                x, y, width, height = crop
+                if x + width > frame.shape[1] or y + height > frame.shape[0]:
+                    raise ValueError("裁剪区域超出了视频画面。")
+                view = frame[y:y + height, x:x + width]
+            height, width = view.shape[:2]
+            scale = min(1., long_side / max(height, width))
+            size = (max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2))
+            if size != (width, height):
+                view = cv2.resize(view, size, interpolation=cv2.INTER_AREA)
+            yield cv2.cvtColor(view, cv2.COLOR_BGR2RGB)
+    finally:
+        capture.release()
+
+
+def _window(index, count, radius):
+    return np.arange(index - radius, index + radius + 1).clip(0, count - 1)
+
+
+def _consistent_sides(poses):
+    """用整段的连接长度和关键点位移，修正转身时左右肢体短暂互换。"""
+    sides = ("left", "right")
+    for root, joints, details in (
+        ("shoulder", ("elbow", "wrist"), ("palm", "fingertip")),
+        ("hip", ("knee", "ankle"), ("heel", "toe")),
+    ):
+        axes = np.array([[[pose.xy[f"{side}_{joint}"] for joint in joints]
+                          for side in sides] for pose in poses])
+        candidates = np.stack((axes, axes[:, ::-1]), axis=1)
+        roots = np.array([[pose.xy[f"{side}_{root}"] for side in sides] for pose in poses])
+        torso = np.array([pose.torso for pose in poses])
+        length = np.linalg.norm(candidates[:, :, :, 0] - roots[:, None], axis=3) / torso[:, None, None]
+        penalty = np.sum(np.maximum(length - .93, 0) ** 2, axis=2) + np.array([0., .032])
+        choices = np.zeros((len(poses), 2), dtype=int)
+        cost = penalty[0]
+        for index in range(1, len(poses)):
+            delta = (candidates[index, None] - candidates[index - 1, :, None]) / torso[index]
+            move = np.linalg.norm(delta, axis=-1).mean(axis=(2, 3))
+            total = cost[:, None] + move + np.array([[0., .06], [.06, 0.]])
+            choices[index] = np.argmin(total, axis=0)
+            cost = total[choices[index], np.arange(2)] + penalty[index]
+        state = int(np.argmin(cost))
+        for index in range(len(poses) - 1, -1, -1):
+            if state:
+                pose = poses[index]
+                xy, z = pose.xy.copy(), pose.z.copy()
+                for side, other in (sides, sides[::-1]):
+                    for joint in (*joints, *details):
+                        key, source = f"{side}_{joint}", f"{other}_{joint}"
+                        xy.pop(key, None)
+                        if source in pose.xy:
+                            xy[key] = pose.xy[source]
+                        if source in pose.z:
+                            z[key] = pose.z[source]
+                poses[index] = replace(pose, xy=xy, z=z)
+            state = choices[index, state]
+    return poses
+
+
+def _stabilize(poses):
+    # 用中值抑制单帧跳点，再做短窗口加权。长窗口会把高抬手和落地的动作抹平。
+    poses = _consistent_sides(list(poses))
+    count = len(poses)
+    torso = np.array([pose.torso for pose in poses])
+    points = [{} for _ in poses]
+    frames = np.arange(count)
+    names = set.union(*(set(pose.xy) for pose in poses))
+    for name in sorted(names):
+        if name.endswith("_contact"):
+            continue
+        valid = np.array([index for index, pose in enumerate(poses) if name in pose.xy])
+        coordinates = np.array([poses[index].xy[name] for index in valid])
+        filled = np.array([np.interp(frames, valid, axis) for axis in coordinates.T]).T
+        median = np.array([np.median(filled[_window(index, count, 2)], axis=0) for index in frames])
+        relative_error = np.linalg.norm(median - filled, axis=1) / torso
+        corrected = np.where(relative_error[:, None] > .20, median, filled)
+        for index in frames:
+            if name not in poses[index].xy and np.min(np.abs(valid - index)) > 2:
+                continue
+            points[index][name] = np.average(corrected[_window(index, count, 1)], axis=0, weights=[1, 2, 1])
+    rear = np.array([pose.back_facing for pose in poses], dtype=float)
+    keys = tuple(poses[0].z)
+    result, weights = [], []
+    for index, pose in enumerate(poses):
+        near = _window(index, count, 2)
+        depth_window = np.array([[poses[j].z.get(name, 0.) for name in keys] for j in near])
+        result.append(replace(pose, xy=points[index], z=dict(zip(keys, np.median(depth_window, axis=0), strict=True))))
+        weights.append(float(np.average(rear[near], weights=[1, 2, 4, 2, 1])))
+    return result, weights
+
+
+def _background(frames, masks):
+    # 固定机位下，人物移开后的真实像素可用于重建这个位置的背景。
+    clean = np.empty(frames[0].shape, np.uint8)
+    observed = np.count_nonzero(~masks, axis=0)
+    missing = np.uint8(observed < 2)
+    # 分块限制临时浮点数组的大小。用上四分位数减弱地板移动反光的残影。
+    for begin in range(0, clean.shape[0], 16):
+        end = begin + 16
+        band = np.stack([frame[begin:end] for frame in frames]).astype(np.uint16)
+        band[masks[:, begin:end]] = 256
+        band.sort(axis=0)
+        ranks = np.maximum(0, ((observed[begin:end] - 1) * .75).astype(int))
+        pixels = np.take_along_axis(band, ranks[None, :, :, None], axis=0)[0]
+        clean[begin:end] = np.uint8(pixels.clip(0, 255))
+    return cv2.inpaint(clean, missing, 5, cv2.INPAINT_TELEA)
+
+
+def _recover_motion_edges(rgb, mask, background, torso):
+    """固定镜头中，用背景差异找回与人物相连的运动模糊边缘。"""
+    difference = np.max(cv2.absdiff(rgb, background), axis=2)
+    reach = max(4, round(.64 * torso))
+    distance = cv2.distanceTransform(1 - mask, cv2.DIST_L2, 5)
+    candidate = np.uint8(mask.astype(bool) | ((difference > 14) & (distance <= reach)))
+    bridge = cv2.morphologyEx(candidate, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    _, labels = cv2.connectedComponents(bridge | candidate)
+    owned = np.unique(labels[mask.astype(bool)])
+    return np.uint8(np.isin(labels, owned))
+
+
+def encode(path, frames, fps, ffmpeg):
+    first = next(frames)
+    height, width = first.shape[:2]
+    command = [
+        ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pixel_format", "rgb24",
+        "-video_size", f"{width}x{height}", "-framerate", str(fps), "-i", "-",
+        "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path),
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
+        try:
+            for frame in chain([first], frames):
+                encoder.stdin.write(frame.tobytes())
+        finally:
+            encoder.stdin.close()
+        if encoder.wait():
+            raise RuntimeError("FFmpeg 导出视频失败。")
+
+
+VIDEO_FPS = 12
+BATCH_FRAMES = 24
+TRACK_CONTEXT = 3
+
+
+def _stabilize_frames(analyses):
+    """在短窗口内用掩码或检测框的重合度关联人物，遮挡时跳过不完整骨架。"""
+    tracks = []
+    for index, people in enumerate(analyses):
+        matches = []
+        for track_index, track in enumerate(tracks):
+            previous_index, _, previous = track[-1]
+            if previous_index != index - 1:
+                continue
+            x0, y0, x1, y1 = previous.box
+            for person_index, person in enumerate(people):
+                if not person.pose or not person.pose.has_legs:
+                    continue
+                a0, b0, a1, b1 = person.box
+                overlap = max(0, min(x1, a1) - max(x0, a0)) * max(0, min(y1, b1) - max(y0, b0))
+                total = (x1 - x0) * (y1 - y0) + (a1 - a0) * (b1 - b0) - overlap
+                if overlap > .22 * total:
+                    masks_overlap = np.count_nonzero(previous.mask & person.mask)
+                    score = overlap / total + masks_overlap / max(1, min(previous.mask.sum(), person.mask.sum()))
+                    matches.append((score, track_index, person_index))
+        used_people, used_tracks = set(), set()
+        for _, track_index, person_index in sorted(matches, reverse=True):
+            if person_index in used_people or track_index in used_tracks:
+                continue
+            tracks[track_index].append((index, person_index, people[person_index]))
+            used_people.add(person_index)
+            used_tracks.add(track_index)
+        for person_index, person in enumerate(people):
+            if person_index not in used_people and person.pose and person.pose.has_legs:
+                tracks.append([(index, person_index, person)])
+
+    smoothed = [list(people) for people in analyses]
+    for track in tracks:
+        if len(track) < 3:
+            continue
+        poses, rear = _stabilize([person.pose for _, _, person in track])
+        for (index, person_index, person), pose, facing in zip(track, poses, rear, strict=True):
+            pose = _foot_contacts(replace(pose, back_facing=facing >= .5), person.mask)
+            smoothed[index][person_index] = replace(person, pose=pose)
+    return smoothed
+
+
+def _shots(frames):
+    """在硬切换处分段。每批留几帧重叠，保证分批处理时的关节连续。"""
+    batch = []
+    previous = None
+    skip = 0
+    for index, frame in enumerate(frames):
+        reduced = cv2.resize(frame, (64, 36), interpolation=cv2.INTER_AREA)
+        cut = previous is not None and np.mean(cv2.absdiff(reduced, previous)) > 42
+        if cut and batch:
+            yield batch, skip, len(batch)
+            batch, skip = [], 0
+        batch.append((index, frame))
+        previous = reduced
+        if len(batch) == BATCH_FRAMES + skip + TRACK_CONTEXT:
+            end = len(batch) - TRACK_CONTEXT
+            yield batch, skip, end
+            batch = batch[end - TRACK_CONTEXT:]
+            skip = TRACK_CONTEXT
+    if len(batch) > skip:
+        yield batch, skip, len(batch)
+
+
+def _steady_camera(frames, masks):
+    """以人物轮廓之外的像素判断相邻帧是否可共享背景。"""
+    if len(frames) < 3:
+        return False
+    shape = (120, 68)
+    sample = np.linspace(0, len(frames) - 1, min(5, len(frames)), dtype=int)
+    small = [cv2.resize(frames[index], shape, interpolation=cv2.INTER_AREA) for index in sample]
+    clean = [cv2.resize(masks[index], shape, interpolation=cv2.INTER_AREA) == 0 for index in sample]
+    for image, available in zip(small[1:], clean[1:], strict=True):
+        shared = clean[0] & available
+        if shared.sum() < shared.size * .18 or np.quantile(cv2.absdiff(image, small[0])[shared], .80) > 18:
+            return False
+    return True
+
+
+def _merge_audio(ffmpeg, original, silent, destination, *, start):
+    # 人物替换不会改变时间轴。按同一起始时间截取音轨，输出网页可播放的 MP4。
+    result = subprocess.run(
+        [ffmpeg, "-v", "error", "-y", "-i", str(silent), "-ss", str(start), "-i", str(original),
+         "-map", "0:v:0", "-map", "1:a:0?", "-c:v", "copy", "-af", "apad", "-c:a", "aac",
+         "-shortest", "-movflags", "+faststart", str(destination)],
+        capture_output=True, check=False,
+    )
+    if result.returncode:
+        raise RuntimeError("视频或音轨导出失败。")
+
+
+def replace_video(source, destination, role, device, *, follow, quality, start, duration, progress):
+    from imageio_ffmpeg import get_ffmpeg_exe
+
+    ffmpeg = get_ffmpeg_exe()
+    backend = segmentation_backend()
+    capture = cv2.VideoCapture(str(source))
+    try:
+        length = capture.get(cv2.CAP_PROP_FRAME_COUNT) / max(1., capture.get(cv2.CAP_PROP_FPS))
+    finally:
+        capture.release()
+    if not np.isfinite(length):
+        length = 0.
+    total = max(0, round(min(duration or float("inf"), max(0., length - start)) * VIDEO_FPS))
+    progress(phase="analysis", total=total)
+    frames = decode(source, start, duration, VIDEO_FPS, long_side=640)
+    renderers = {}
+    max_people = count = without_people = 0
+    previous = {}
+
+    def compose():
+        nonlocal max_people, count, without_people, previous
+        for shot, begin, end in _shots(frames):
+            detected = {}
+            originals, people = [], []
+            for index, frame in shot:
+                group = previous.get(index)
+                if group is None:
+                    group, _ = find_people(frame, device, backend=backend, allow_empty=True)
+                detected[index] = group
+                originals.append(frame)
+                people.append(group)
+                progress(analyzed=index + 1)
+            previous = detected
+            masks = np.stack([
+                np.logical_or.reduce([person.removal for person in group]) if group else np.zeros(frame.shape[:2], bool)
+                for frame, group in zip(originals, people, strict=True)
+            ]).astype(np.uint8)
+            padded = np.stack([cv2.dilate(mask, np.ones((9, 9), np.uint8)) for mask in masks])
+            steady = _steady_camera(originals, padded)
+            background = _background(originals, padded.astype(bool)) if steady else None
+            repair = None
+            if background is not None:
+                observed = (padded == 0).sum(axis=0) >= 2
+                if quality and not observed.all():
+                    background = inpaint_background(background, np.uint8(~observed), device)
+
+                def repair(_, removal, *, plate=background):
+                    return plate
+            elif quality:
+                def repair(image, removal):
+                    return inpaint_background(image, removal, device)
+            if follow:
+                people = _stabilize_frames(people)
+            for frame, group, mask in islice(zip(originals, people, masks, strict=True), begin, end):
+                count += 1
+                max_people = max(max_people, len(group))
+                if not group:
+                    without_people += 1
+                    yield frame
+                    continue
+                use_pose = follow and any(p.pose is not None for p in group)
+                if use_pose not in renderers:
+                    renderers[use_pose] = role_renderer(role, device, follow=use_pose)
+                material = renderers[use_pose](group, frame.shape[:2])
+                if background is not None and len(group) <= 2:
+                    torso = max((p.pose.torso for p in group if p.pose), default=8)
+                    changes = _recover_motion_edges(frame, mask, background, torso)
+                    mask |= changes & observed
+                yield render_swap(frame, mask, material, margin=4, repair=repair).repaired
+            progress(processed=count)
+        if not max_people:
+            raise ValueError("所选片段没有检测到可替换的人物。")
+
+    with TemporaryDirectory(dir=destination.parent) as temporary:
+        path = Path(temporary)
+        silent = path / "silent.mp4"
+        stream = compose()
+        try:
+            first = next(stream)
+        except StopIteration as error:
+            raise ValueError("无法读取视频，或选中的起点已超出视频时长。") from error
+        encode(silent, chain((first,), stream), VIDEO_FPS, ffmpeg)
+        progress(phase="export")
+        ready = path / "result.mp4"
+        _merge_audio(ffmpeg, source, silent, ready, start=start)
+        ready.replace(destination)
+    return {
+        "frames": count, "duration": count / VIDEO_FPS, "people": max_people,
+        "empty_frames": without_people, "segmenter": backend,
+    }
