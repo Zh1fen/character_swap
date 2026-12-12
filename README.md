@@ -31,6 +31,20 @@ python app.py
 - 把自定义角色图片放到 [roles/](roles/README.md)，再点「刷新素材目录」。推荐四肢分开的全身透明 PNG。程序会尝试自动找关节，也可通过同名 JSON 给卡通人物指定坐标。
 - 页面内置机器人、宇航员，以及海边战士式、河边树式、林间徒步、四人跑酷、街舞定格和舞台群舞等[真实示例照片](assets/README.md)。选择照片、角色和姿态后，点击「替换所有人物」。选择「保留素材姿态」时，已有透明通道的图片可以直接等比放置，无需角色关节标注。
 
+## 视频替换演示
+
+离线脚本支持固定机位、全身可见的单人短片。它会检查左右肢体在相邻帧的对应关系，过滤偶发跳点，并用其他帧里露出的背景清除原人物。导出的是原片在左、替换结果在右的无声 MP4。需要可以从命令行调用的 FFmpeg。
+
+本地演示取自 Pexels 的 [Monochrome Video Of Person Dancing](https://www.pexels.com/video/monochrome-video-of-person-dancing-857070/)（原页面标注 CC0）。以 1280×720 版本为例，裁出舞者所在区域并输出 6.5 秒对照：
+
+```bash
+.venv/bin/python -m scripts.replace_video dance-source.mp4 roles/dot-naiwa-0204.png \
+  outputs/video-demo/dance-result.mp4 --start 3.416666667 --duration 6.5 --fps 12 \
+  --crop 465 247 340 338 --reflective-floor
+```
+
+文件生成后，工作台服务可通过 `/demo/dance.mp4` 播放。地面有明显反光时可打开 `--reflective-floor` 绘制淡化的角色倒影。
+
 ## 如何处理
 
 1. [Faster R-CNN MobileNetV3 FPN](https://docs.pytorch.org/vision/0.22/models/generated/torchvision.models.detection.fasterrcnn_mobilenet_v3_large_fpn.html) 找出照片里的候选人物。SAM 2.1 或 SAM 3 Tracker 为每个框生成独立掩码，并在整张照片上复用图像特征。高度重叠的局部掩码会合并。紧贴原人物的背包和挎包一并分割清除。对明显抬高且屈膝的脚，会用踝部位置增加一次鞋子分割。多人密集重叠时，扩大碰到上边界的检测框重新分割，再用轻量的人物语义模型补充已经连到人物的漏分区域。

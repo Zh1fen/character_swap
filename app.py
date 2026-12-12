@@ -107,6 +107,13 @@ def create_app(device: str = "auto") -> FastAPI:
     def home():
         return FileResponse(WEB / "index.html")
 
+    @app.get("/demo/dance.mp4", include_in_schema=False)
+    def dance_demo():
+        video = ROOT / "outputs" / "video-demo" / "dance-result.mp4"
+        if not video.is_file():
+            raise HTTPException(404, "舞蹈示例尚未生成。")
+        return FileResponse(video, media_type="video/mp4", headers={"Cache-Control": "no-cache"})
+
     @app.get("/api/examples")
     def example_list():
         return [
