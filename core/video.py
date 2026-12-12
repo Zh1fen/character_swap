@@ -305,6 +305,31 @@ BATCH_FRAMES = 24
 TRACK_CONTEXT = 3
 
 
+def _steady_contacts(poses):
+    """在同一人物连续着地的短窗口内抑制鞋底抖动，保留跨步和离地。"""
+    result = list(poses)
+    for side in ("left", "right"):
+        contact, ankle = f"{side}_contact", f"{side}_ankle"
+        for i in range(1, len(poses) - 1):
+            pose = poses[i]
+            near = poses[i - 1:i + 2]
+            if any(contact not in p.xy or ankle not in p.xy or p.inverted for p in near):
+                continue
+            unit = max(1., pose.torso)
+            steps = np.array([p.xy[ankle] for p in near])
+            speed = np.linalg.norm(np.diff(steps, axis=0), axis=1).max() / unit
+            if speed >= .065:
+                continue
+            points = np.array([p.xy[contact] for p in near])
+            if np.linalg.norm(points[2] - points[0]) > .095 * unit:
+                continue
+            center = (points[0] + points[2]) * .5
+            shift = np.clip(center - points[1], -.06 * unit, .06 * unit)
+            gain = .65 * min(1., (.065 - speed) / .04)
+            result[i] = replace(result[i], xy={**result[i].xy, contact: points[1] + gain * shift})
+    return result
+
+
 def _stabilize_frames(analyses):
     """在短窗口内用掩码或检测框的重合度关联人物，遮挡时跳过不完整骨架。"""
     analyses = _bridge_pose_gaps(analyses)
@@ -345,8 +370,11 @@ def _stabilize_frames(analyses):
         if all(len(analyses[index]) == 1 for index, _, _ in track):
             raw = _repair_edge_wrists(raw, track[0][2].mask.shape)
         poses, rear = _stabilize(raw)
-        for (index, person_index, person), pose, facing, hint in zip(track, poses, rear, _directions(poses), strict=True):
-            pose = _foot_contacts(replace(pose, back_facing=facing >= .5, facing_hint=hint), person.mask)
+        grounded = [
+            _foot_contacts(replace(pose, back_facing=facing >= .5, facing_hint=hint), person.mask)
+            for (_, _, person), pose, facing, hint in zip(track, poses, rear, _directions(poses), strict=True)
+        ]
+        for (index, person_index, person), pose in zip(track, _steady_contacts(grounded), strict=True):
             smoothed[index][person_index] = replace(person, pose=pose)
     return smoothed
 

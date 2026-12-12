@@ -1,6 +1,7 @@
 """从角色目录读取图片，并将各肢体对齐到照片的骨架。"""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 
 import cv2
@@ -24,15 +25,19 @@ def role_files() -> list[Path]:
 
 def _read_pose(sidecar: Path, width: int, height: int) -> Pose:
     data = json.loads(sidecar.read_text(encoding="utf-8"))
+    return _pose_from_points(data, width, height, sidecar.name)
+
+
+def _pose_from_points(data, width, height, name):
     if not isinstance(data, dict) or not set(JOINTS) <= data.keys():
-        raise ValueError(f"{sidecar.name} 需要包含完整的 13 个关节坐标。")
-    points = np.array([data[name] for name in JOINTS], dtype=np.float32)
+        raise ValueError(f"{name} 需要包含完整的 13 个关节坐标。")
+    points = np.array([data[joint] for joint in JOINTS], dtype=np.float32)
     if points.shape != (len(JOINTS), 2) or not np.isfinite(points).all() or np.any((points < 0) | (points > 1)):
-        raise ValueError(f"{sidecar.name} 中每个关节须是 [x, y]，坐标范围为 0 到 1。")
+        raise ValueError(f"{name} 中每个关节须是 [x, y]，坐标范围为 0 到 1。")
     xy = dict(zip(JOINTS, points * np.array([width - 1, height - 1]), strict=True))
     pose = Pose(xy, dict.fromkeys(JOINTS, 0.0))
     if pose.torso < 10:
-        raise ValueError(f"{sidecar.name} 的肩部和髋部位置过近。")
+        raise ValueError(f"{name} 的肩部和髋部位置过近。")
     return pose
 
 
@@ -40,7 +45,24 @@ def _rig_settings(path: Path) -> dict | None:
     profile = path.with_suffix(".rig.json")
     if not profile.is_file():
         profile = Path(__file__).with_name("rig_profiles") / f"{path.stem}.json"
-    return json.loads(profile.read_text(encoding="utf-8")) if profile.is_file() else None
+    if not profile.is_file():
+        return None
+    settings = json.loads(profile.read_text(encoding="utf-8"))
+    expected = settings.get("sha256")
+    if expected and sha256(path.read_bytes()).hexdigest() != expected:
+        return None
+    return settings
+
+
+def _paper_alpha(rgb):
+    """仅移除连通到画布边缘的近白底色，保留衣服上的白色区域。"""
+    paper = np.min(rgb, axis=2) >= 241
+    padded = np.pad(paper.astype(np.uint8), 1, constant_values=1)
+    cv2.floodFill(padded, None, (0, 0), 2)
+    mask = np.uint8(padded[1:-1, 1:-1] != 2) * 255
+    if not mask.any():
+        raise ValueError("白底角色素材没有可用的前景轮廓。")
+    return cv2.GaussianBlur(cv2.erode(mask, np.ones((2, 2), np.uint8)), (3, 3), .55)
 
 
 def _white_background_alpha(rgb):
@@ -62,6 +84,9 @@ def load_material(path: Path, device: str, *, need_pose: bool = True) -> tuple[n
     if not has_alpha and profile is not None and profile.get("background") == "white":
         rgba[:, :, 3] = _white_background_alpha(rgba[:, :, :3])
         has_alpha = True
+    if not has_alpha and profile is not None and profile.get("background") == "paper":
+        rgba[:, :, 3] = _paper_alpha(rgba[:, :, :3])
+        has_alpha = True
     if has_alpha and not need_pose:
         return rgba, None
     height, width = rgba.shape[:2]
@@ -70,6 +95,13 @@ def load_material(path: Path, device: str, *, need_pose: bool = True) -> tuple[n
     sidecar = path.with_suffix(".json")
     if sidecar.is_file():
         pose = _read_pose(sidecar, width, height)
+        visible = np.array(list(pose.xy.values()))
+    elif profile and "joints" in profile:
+        reference = np.asarray(profile["reference"], dtype=float)
+        if reference.shape != (2,) or not np.isfinite(reference).all() or (reference <= 0).any():
+            raise ValueError("素材关节配置需要有效的参考宽高。")
+        data = {k: np.array(v) / reference for k, v in profile["joints"].items()}
+        pose = _pose_from_points(data, width, height, path.name)
         visible = np.array(list(pose.xy.values()))
     else:
         try:

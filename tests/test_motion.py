@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from core.articulation import _over_raised_limb, _terminal_direction
+from core.articulation import _joint_slope, _over_raised_limb, _terminal_direction
 from core.people import Person
 from core.video import (
     _bridge_pose_gaps,
@@ -11,6 +11,7 @@ from core.video import (
     _directions,
     _repair_edge_wrists,
     _stabilize,
+    _steady_contacts,
 )
 from core.vision import JOINTS, Pose, facing_score
 
@@ -26,6 +27,26 @@ def moved(pose, **points):
 
 
 class MotionTests(unittest.TestCase):
+    def test_stance_only_smooths_supported_still_foot(self):
+        base = moved(skeleton(), left_contact=(56, 118))
+        spike = moved(base, left_contact=(58, 120))
+        fixed = _steady_contacts([base, spike, base])[1]
+        self.assertLess(fixed.xy["left_contact"][1], 119)
+        np.testing.assert_equal(spike.xy["left_contact"], [58, 120])
+        for after in (skeleton(), moved(base, left_ankle=(70, 101)), moved(base, left_contact=(65, 119))):
+            self.assertIs(_steady_contacts([base, spike, after])[1], spike)
+
+    def test_torso_slope_is_independent_of_joint_order_and_bounded(self):
+        down = np.array([0., 1.])
+        pose = moved(skeleton(), left_shoulder=(62, 39), right_shoulder=(38, 21))
+        swap = moved(pose, left_shoulder=(38, 21), right_shoulder=(62, 39))
+        slope = _joint_slope(pose, "shoulder", down)
+        # 局部横轴在正立时指向画面左侧，向右下倾斜对应负斜率。
+        self.assertAlmostEqual(slope, -.35)
+        self.assertEqual(slope, _joint_slope(swap, "shoulder", down))
+        narrow = moved(pose, left_shoulder=(50, 39), right_shoulder=(50, 21))
+        self.assertEqual(_joint_slope(narrow, "shoulder", down), 0.)
+
     def test_orientation_holds_through_noise_but_allows_turn(self):
         a = moved(skeleton(), nose=(42, 15))
         b = moved(skeleton(), nose=(58, 15))
