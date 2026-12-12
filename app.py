@@ -24,6 +24,8 @@ from core.workbench import Analysis, artwork_path, replace_people
 
 ASSETS = ROOT / "assets"
 WEB = ROOT / "web"
+VIDEO_SAMPLES = ROOT / "outputs" / "video-samples"
+VIDEO_DEMO = ROOT / "outputs" / "video-demo"
 MAX_UPLOAD = 32 * 1024 * 1024
 EXAMPLES = {
     "group-hike": {
@@ -61,6 +63,48 @@ EXAMPLES = {
         "credit": "BodyBendYoga/Nappy.co · CC0 1.0",
         "source": "https://commons.wikimedia.org/wiki/File:Woman_yoga_pose.jpg",
         "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    },
+}
+VIDEO_EXAMPLES = {
+    "studio-solo": {
+        "name": "单人现代舞",
+        "duration": "59 秒",
+        "source": "https://www.pexels.com/video/video-of-a-man-dancing-7571381/",
+        "credit": "Antoni Shkraba · Pexels",
+        "original": VIDEO_SAMPLES / "studio-solo.mp4",
+        "result": VIDEO_SAMPLES / "studio-solo-result.mp4",
+    },
+    "charleston": {
+        "name": "查尔斯顿群舞",
+        "duration": "1 分 28 秒",
+        "source": "https://commons.wikimedia.org/wiki/File:Charleston-dance.webm",
+        "credit": "ARTSEDGE The Kennedy Center · CC BY 3.0",
+        "original": VIDEO_SAMPLES / "charleston.webm",
+        "result": None,
+    },
+    "breakdance": {
+        "name": "霹雳舞",
+        "duration": "1 分 44 秒",
+        "source": "https://commons.wikimedia.org/wiki/File:Breakdancer_Malden_naar_WK_in_Schotland.webm",
+        "credit": "RN7 · CC BY 3.0",
+        "original": VIDEO_SAMPLES / "breakdance.webm",
+        "result": None,
+    },
+    "jumping-jacks": {
+        "name": "户外开合跳",
+        "duration": "23 秒",
+        "source": "https://www.pexels.com/video/woman-doing-jumping-jacks-5025960/",
+        "credit": "olia danilevich · Pexels",
+        "original": VIDEO_SAMPLES / "jumping-jacks.mp4",
+        "result": VIDEO_SAMPLES / "jumping-jacks-result.mp4",
+    },
+    "dance": {
+        "name": "黑白单人舞",
+        "duration": "16 秒",
+        "source": "https://www.pexels.com/video/monochrome-video-of-person-dancing-857070/",
+        "credit": "Vimeo · Pexels",
+        "original": VIDEO_DEMO / "pexels-857070.mp4",
+        "result": VIDEO_DEMO / "dance-result.mp4",
     },
 }
 
@@ -109,10 +153,32 @@ def create_app(device: str = "auto") -> FastAPI:
 
     @app.get("/demo/dance.mp4", include_in_schema=False)
     def dance_demo():
-        video = ROOT / "outputs" / "video-demo" / "dance-result.mp4"
-        if not video.is_file():
-            raise HTTPException(404, "舞蹈示例尚未生成。")
-        return FileResponse(video, media_type="video/mp4", headers={"Cache-Control": "no-cache"})
+        return example_video("dance", "result")
+
+    @app.get("/api/video-examples")
+    def video_example_list():
+        examples = []
+        for name, item in VIDEO_EXAMPLES.items():
+            if not item["original"].is_file():
+                continue
+            result = item["result"]
+            examples.append({
+                "id": name, "name": item["name"], "duration": item["duration"],
+                "source": item["source"], "credit": item["credit"],
+                "original": f"/api/video-examples/{name}/original",
+                "result": f"/api/video-examples/{name}/result" if result and result.is_file() else None,
+            })
+        return examples
+
+    @app.get("/api/video-examples/{name}/{version}", include_in_schema=False)
+    def example_video(name: str, version: str):
+        if name not in VIDEO_EXAMPLES or version not in {"original", "result"}:
+            raise HTTPException(404, "找不到这个视频示例。")
+        video = VIDEO_EXAMPLES[name][version]
+        if video is None or not video.is_file():
+            raise HTTPException(404, "这个视频版本还未生成。")
+        media_type = "video/webm" if video.suffix == ".webm" else "video/mp4"
+        return FileResponse(video, media_type=media_type, headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/examples")
     def example_list():

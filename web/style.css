@@ -116,9 +116,24 @@ legend { margin-bottom: 8px; padding: 0; }
 .credits ul { padding-left: 18px; margin: 7px 0 0; }
 .credits li { margin: 4px 0; }
 
+.video-examples { margin-top: 32px; scroll-margin-top: 20px; }
+.video-examples h2 { font-size: 17px; margin: 0 0 11px; }
+.video-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 328px; gap: 24px; }
+.video-frame { display: grid; place-items: center; min-height: 230px; border-radius: 14px; background: #151a14; color: var(--white); overflow: hidden; }
+.video-frame video { display: block; width: 100%; height: clamp(228px, 37vw, 490px); object-fit: contain; }
+.video-frame p { font-size: 13px; padding: 10px; }
+.video-settings { align-self: start; padding: 19px 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--card); }
+.video-settings label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 740; }
+.video-options { display: flex; gap: 8px; margin-top: 12px; }
+.video-options button[aria-pressed="true"] { color: #fffdf5; background: var(--olive); border-color: var(--olive); }
+.video-options button:disabled { opacity: .5; }
+.video-detail, .video-credit { margin: 11px 0 0; color: var(--muted); font-size: 12px; }
+.video-credit { display: inline-block; }
+
 @media (max-width: 950px) {
   .bar, .page { padding-inline: 25px; }
   .workspace { grid-template-columns: minmax(0, 1fr) 278px; column-gap: 16px; }
+  .video-workspace { grid-template-columns: minmax(0, 1fr) 278px; gap: 16px; }
   .settings { padding: 15px; }
   .tabs button { padding-inline: 7px; }
 }
@@ -128,7 +143,9 @@ legend { margin-bottom: 8px; padding: 0; }
   .page { padding-top: 26px; }
   .heading { margin-bottom: 19px; }
   nav { gap: 10px; }
-  nav a { display: none; }
+  nav a:not(.video-nav) { display: none; }
+  .video-workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .video-settings { grid-row: 1; padding: 13px; }
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "canvas" "examples" "settings"; row-gap: 17px; }
   .canvas { height: clamp(220px, 59vw, 380px); padding: 8px; }
   .canvas-bar, .canvas-foot { padding-inline: 9px; gap: 7px; }

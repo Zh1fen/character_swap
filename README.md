@@ -43,7 +43,7 @@ python app.py
   --crop 465 247 340 338 --reflective-floor
 ```
 
-文件生成后，工作台服务可通过 `/demo/dance.mp4` 播放。地面有明显反光时可打开 `--reflective-floor` 绘制淡化的角色倒影。
+工作台的「视频示例」会列出本地已有的原片，并在生成对照后提供「替换对照」按钮。附加样片和对照放在 `outputs/video-samples/`，文件名见 `app.py` 中的 `VIDEO_EXAMPLES`。黑白单人舞的对照也可通过 `/demo/dance.mp4` 播放。地面有明显反光时可打开 `--reflective-floor` 绘制淡化的角色倒影。
 
 ## 如何处理
 

@@ -151,6 +151,55 @@ async function loadExamples() {
   if (!source && examples.length) exampleList.firstElementChild.click();
 }
 
+async function loadVideos() {
+  const status = byId("video-status");
+  const select = byId("video-choice");
+  const player = byId("video-player");
+  const original = byId("video-original");
+  const resultButton = byId("video-result");
+  const detail = byId("video-detail");
+  const credit = byId("video-credit");
+  try {
+    const videos = await request("/api/video-examples");
+    if (!videos.length) {
+      status.textContent = "服务器暂无视频示例。";
+      return;
+    }
+    select.replaceChildren(...videos.map((video) => new Option(`${video.name} · ${video.duration}`, video.id)));
+    select.disabled = false;
+    original.disabled = false;
+
+    function showVideo(version = "original") {
+      const video = videos.find((item) => item.id === select.value);
+      const url = video[version];
+      if (!url) return;
+      original.setAttribute("aria-pressed", version === "original");
+      resultButton.setAttribute("aria-pressed", version === "result");
+      resultButton.disabled = !video.result;
+      detail.textContent = version === "result" ? "左边原片，右边黄色角色。" :
+        (video.result ? "可切换到黄色角色替换对照。" : "这段目前提供原片预览。");
+      credit.href = video.source;
+      credit.textContent = video.credit;
+      credit.hidden = false;
+      player.setAttribute("aria-label", `${video.name} · ${version === "result" ? "替换对照" : "原片"}`);
+      status.hidden = true;
+      player.hidden = false;
+      if (player.getAttribute("src") !== url) player.src = url;
+    }
+
+    player.addEventListener("error", () => {
+      status.textContent = "视频加载失败，请重新选择。";
+      status.hidden = false;
+    });
+    select.addEventListener("change", () => showVideo());
+    original.addEventListener("click", () => showVideo());
+    resultButton.addEventListener("click", () => showVideo("result"));
+    showVideo();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
 async function replacePhoto() {
   if (busy || !source || !roleSelect.value) return;
   const fields = new FormData();
@@ -244,3 +293,4 @@ syncControls();
 for (const load of [loadExamples, loadRoles]) {
   load().catch((error) => setIssue(error.message));
 }
+loadVideos();
