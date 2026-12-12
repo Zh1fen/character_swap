@@ -1,5 +1,6 @@
 """OpenMMLab RTMW-L 的 COCO-WholeBody 关键点推理和实例归属筛选。"""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from shutil import copyfileobj
@@ -54,7 +55,9 @@ def _session():
 
     _ensure_model(MODEL_PATH)
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 4
+    # 多个人并发使用同一会话。在多核服务器上共享线程池，限制活跃等待。
+    options.intra_op_num_threads = min(12, max(1, (os.cpu_count() or 1) // 2))
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     options.inter_op_num_threads = 1
     return ort.InferenceSession(str(MODEL_PATH), sess_options=options, providers=['CPUExecutionProvider'])
 

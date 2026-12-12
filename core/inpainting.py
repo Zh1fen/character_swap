@@ -1,5 +1,6 @@
 """用 Big LaMa 填补原人物遮住的背景。"""
 
+from contextlib import nullcontext
 from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
@@ -52,7 +53,9 @@ def inpaint_background(rgb: np.ndarray, removal: np.ndarray, device: str) -> np.
     removal = cv2.copyMakeBorder(removal, *pad, cv2.BORDER_REFLECT_101)
     image = torch.from_numpy(rgb).permute(2, 0, 1)[None].to(device, dtype=torch.float32) / 255
     mask = torch.from_numpy(removal)[None, None].to(device, dtype=torch.float32)
-    with torch.inference_mode():
+    # CUDA 上跳过 TorchScript 首次图优化，避免短片在第二次补洞时等待数秒。
+    execution = torch.jit.optimized_execution(False) if device.startswith("cuda") else nullcontext()
+    with torch.inference_mode(), execution:
         output = _load(device)(image, mask)
     result = output[0, :, :h, :w].permute(1, 2, 0).float().cpu().numpy()
     result = np.uint8(np.rint(result.clip(0, 1) * 255))

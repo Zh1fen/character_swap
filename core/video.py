@@ -1,6 +1,7 @@
 """对视频逐帧替换人物，按相邻画面稳定角色姿态和背景。"""
 
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from itertools import chain, islice
 from pathlib import Path
@@ -11,7 +12,8 @@ import numpy as np
 
 from .composite import render_swap
 from .inpainting import inpaint_background
-from .people import _foot_contacts, find_people
+from .people import _foot_contacts, video_people
+from .video_cache import VideoAnalysisCache
 from .vision import segmentation_backend
 from .workbench import role_renderer
 
@@ -271,7 +273,45 @@ def _merge_audio(ffmpeg, original, silent, destination, *, start):
         raise RuntimeError("视频或音轨导出失败。")
 
 
-def replace_video(source, destination, role, device, *, follow, quality, start, duration, progress):
+def _analyze_frames(frames, device, backend, cache):
+    if cache is None:
+        for group in video_people(frames, device, backend):
+            yield group, False
+        return
+
+    keys = [cache.key(frame, device, backend) for frame in frames]
+    cached = [cache.get(key) for key in keys]
+    missing = [frame for frame, group in zip(frames, cached, strict=True) if group is None]
+    fresh = video_people(missing, device, backend)
+    for key, group in zip(keys, cached, strict=True):
+        if group is not None:
+            yield group, True
+        else:
+            group = next(fresh)
+            cache.put(key, group)
+            yield group, False
+
+
+def _render_frames(items, renderer_for):
+    """角色变形在 CPU 上并行执行。最多保留三帧图层，严格按输入顺序合成。"""
+    def submit():
+        for frame, group, mask in items:
+            # 在提交线程惰性加载一次素材，各线程只读已构建的角色。
+            future = pool.submit(renderer_for(group), group, frame.shape[:2]) if group else None
+            yield frame, group, mask, future
+
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="draw") as pool:
+        tasks = submit()
+        pending = list(islice(tasks, 3))
+        while pending:
+            frame, group, mask, future = pending.pop(0)
+            layer = future.result() if future is not None else None
+            pending.extend(islice(tasks, 1))
+            yield frame, group, mask, layer
+
+
+def replace_video(source, destination, role, device, *, follow, quality, start, duration, progress,
+                  cache: VideoAnalysisCache | None = None):
     from imageio_ffmpeg import get_ffmpeg_exe
 
     ffmpeg = get_ffmpeg_exe()
@@ -291,23 +331,28 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
     progress(phase="analysis", total=total, fps=fps)
     frames = decode(source, start, duration, long_side=640)
     renderers = {}
-    max_people = count = without_people = 0
+    max_people = count = without_people = reused = 0
     previous = {}
 
+    def renderer_for(group):
+        use_pose = follow and any(p.pose is not None for p in group)
+        if use_pose not in renderers:
+            renderers[use_pose] = role_renderer(role, device, follow=use_pose)
+        return renderers[use_pose]
+
     def compose():
-        nonlocal max_people, count, without_people, previous
+        nonlocal max_people, count, without_people, previous, reused
         for shot, begin, end in _shots(frames):
-            detected = {}
-            originals, people = [], []
-            for index, frame in shot:
-                group = previous.get(index)
-                if group is None:
-                    group, _ = find_people(frame, device, backend=backend, allow_empty=True)
-                detected[index] = group
-                originals.append(frame)
-                people.append(group)
-                progress(analyzed=index + 1)
-            previous = detected
+            # 重叠窗口的帧只分析一次，显示的进度也不会倒退。
+            fresh = [(index, frame) for index, frame in shot if index not in previous]
+            groups = _analyze_frames([frame for _, frame in fresh], device, backend, cache)
+            for (index, _), (group, hit) in zip(fresh, groups, strict=True):
+                reused += int(hit)
+                previous[index] = group
+                progress(analyzed=index + 1, reused_frames=reused)
+            originals = [frame for _, frame in shot]
+            people = [previous[index] for index, _ in shot]
+            previous = {index: previous[index] for index, _ in shot[-2 * TRACK_CONTEXT:]}
             masks = np.stack([
                 np.logical_or.reduce([person.removal for person in group]) if group else np.zeros(frame.shape[:2], bool)
                 for frame, group in zip(originals, people, strict=True)
@@ -328,23 +373,21 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
                     return inpaint_background(image, removal, device)
             if follow:
                 people = _stabilize_frames(people)
-            for frame, group, mask in islice(zip(originals, people, masks, strict=True), begin, end):
+            items = islice(zip(originals, people, masks, strict=True), begin, end)
+            for frame, group, mask, material in _render_frames(items, renderer_for):
                 count += 1
                 max_people = max(max_people, len(group))
                 if not group:
                     without_people += 1
                     yield frame
+                    progress(processed=count)
                     continue
-                use_pose = follow and any(p.pose is not None for p in group)
-                if use_pose not in renderers:
-                    renderers[use_pose] = role_renderer(role, device, follow=use_pose)
-                material = renderers[use_pose](group, frame.shape[:2])
                 if background is not None and len(group) <= 2:
                     torso = max((p.pose.torso for p in group if p.pose), default=8)
                     changes = _recover_motion_edges(frame, mask, background, torso)
                     mask |= changes & observed
                 yield render_swap(frame, mask, material, margin=4, repair=repair).repaired
-            progress(processed=count)
+                progress(processed=count)
         if not max_people:
             raise ValueError("所选片段没有检测到可替换的人物。")
 
@@ -363,5 +406,5 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
         ready.replace(destination)
     return {
         "frames": count, "total": count, "fps": fps, "duration": count / fps, "people": max_people,
-        "empty_frames": without_people, "segmenter": backend,
+        "empty_frames": without_people, "segmenter": backend, "reused_frames": reused,
     }

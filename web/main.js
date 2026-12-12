@@ -249,6 +249,8 @@ async function replaceVideo(fields) {
       const scope = fullVideo.checked ? "完整视频" : "指定片段";
       const status = [`${scope}共 ${job.frames} 帧`, `${Number(job.fps.toFixed(2))} 帧/秒`,
                       `单帧最多替换 ${job.people} 人`];
+      if (submission.reused === "complete") status.push("复用已生成视频");
+      else if (job.reused_frames) status.push(`复用 ${job.reused_frames} 帧人体分析`);
       if (job.empty_frames) status.push(`${job.empty_frames} 帧未检出人物，保留原画面`);
       byId("status").textContent = status.join(" · ");
       showView("result");
@@ -259,7 +261,8 @@ async function replaceVideo(fields) {
     else if (job.phase === "export") working.textContent = "正在导出 MP4…";
     else {
       const total = job.total >= job.analyzed && job.total ? ` / ${job.total}` : "";
-      working.textContent = `已分析 ${job.analyzed}${total} 帧 · 已合成 ${job.processed} 帧`;
+      const reuse = job.reused_frames ? ` · 复用 ${job.reused_frames} 帧` : "";
+      working.textContent = `已分析 ${job.analyzed}${total} 帧 · 已合成 ${job.processed} 帧${reuse}`;
     }
     await new Promise((resolve) => setTimeout(resolve, 850));
   }

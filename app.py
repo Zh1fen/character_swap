@@ -24,7 +24,8 @@ from PIL import Image
 from core.characters import BUILTINS, character_preview
 from core.materials import role_files
 from core.video import replace_video
-from core.vision import ROOT
+from core.video_cache import VideoAnalysisCache
+from core.vision import ROOT, segmentation_backend
 from core.workbench import Analysis, artwork_path, replace_people
 
 ASSETS = ROOT / "assets"
@@ -161,13 +162,33 @@ def _save_video(upload, path):
         raise HTTPException(400, "视频文件为空。")
 
 
+def _example_key(source, role, mode, repair, start, duration):
+    """仅内置示例共享输出。素材或关节配置更新后重新生成。"""
+    paths = [source]
+    artwork = artwork_path(role)
+    if artwork is not None:
+        paths.extend((artwork, artwork.with_suffix(".json"), artwork.with_suffix(".rig.json"),
+                      ROOT / "core" / "rig_profiles" / f"{artwork.stem}.json"))
+    versions = []
+    for path in paths:
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            versions.append(None)
+        else:
+            versions.append((stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+    return source, tuple(versions), role, mode, repair, start, duration, segmentation_backend()
+
+
 def create_app(device: str = "auto") -> FastAPI:
     app = FastAPI(title="角色迁移")
     inference = Lock()
     analyses: OrderedDict[str, Analysis] = OrderedDict()
     results: OrderedDict[str, dict[str, bytes]] = OrderedDict()
     video_jobs: OrderedDict[str, tuple[dict, TemporaryDirectory]] = OrderedDict()
+    example_keys = {}
     active_tasks = set()
+    video_cache = VideoAnalysisCache()
 
     @app.get("/", include_in_schema=False)
     def home():
@@ -210,7 +231,7 @@ def create_app(device: str = "auto") -> FastAPI:
                 details = await run_in_threadpool(
                     replace_video, source, path, role, device, follow=mode == PoseMode.follow,
                     quality=repair == RepairMode.lama, start=start, duration=duration,
-                    progress=lambda **updates: job.update(updates),
+                    progress=lambda **updates: job.update(updates), cache=video_cache,
                 )
                 job.update(state="complete", phase="complete", **details)
         except (ValueError, OSError, RuntimeError) as error:
@@ -242,6 +263,7 @@ def create_app(device: str = "auto") -> FastAPI:
             raise HTTPException(422, "起点应为非负秒数，时长应为正数。")
         if role not in {f"builtin:{name}" for name in BUILTINS} and artwork_path(role) is None:
             raise HTTPException(422, "找不到所选角色。")
+        key = None
         directory = TemporaryDirectory()
         try:
             if video is not None:
@@ -255,6 +277,15 @@ def create_app(device: str = "auto") -> FastAPI:
                 if not item or not item["original"].is_file():
                     raise HTTPException(404, "找不到这个示例视频。")
                 source = item["original"]
+                key = await run_in_threadpool(_example_key, source, role, mode, repair, start, duration)
+                for old_id, (old, _) in video_jobs.items():
+                    if example_keys.get(old_id) != key or old["state"] == "failed":
+                        continue
+                    if old["state"] == "complete" and old["segmenter"] != key[-1]:
+                        continue
+                    directory.cleanup()
+                    video_jobs.move_to_end(old_id)
+                    return {"job": f"/api/video-jobs/{old_id}", "reused": old["state"]}
         except BaseException:
             directory.cleanup()
             raise
@@ -270,10 +301,13 @@ def create_app(device: str = "auto") -> FastAPI:
             if old_job["state"] != "running":
                 old_directory.cleanup()
                 del video_jobs[old_id]
+                example_keys.pop(old_id, None)
 
         job_id = uuid4().hex
         job = {"state": "running", "phase": "queued", "analyzed": 0, "processed": 0, "total": 0}
         video_jobs[job_id] = (job, directory)
+        if key is not None:
+            example_keys[job_id] = key
         task = create_task(run_video_job(job, source, directory, role, mode, repair, start, duration))
         active_tasks.add(task)
         task.add_done_callback(active_tasks.discard)

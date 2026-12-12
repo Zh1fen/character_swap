@@ -2,6 +2,7 @@
 
 import logging
 import os
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -56,11 +57,30 @@ def _detector(device: str):
 
 
 def _boxes(rgb: np.ndarray, device: str):
+    return _detect_batch([rgb], device)[0]
+
+
+def _detect_batch(frames, device):
     import torch
 
     transform, model, ids = _detector(device)
     with torch.inference_mode():
-        prediction = model([transform(Image.fromarray(rgb)).to(device)])[0]
+        inputs = []
+        try:
+            inputs = [transform(Image.fromarray(rgb)).to(device) for rgb in frames]
+            predictions = model(inputs)
+        except torch.cuda.OutOfMemoryError:
+            if len(frames) == 1:
+                raise
+        else:
+            return [_filter_boxes(rgb, prediction, ids)
+                    for rgb, prediction in zip(frames, predictions, strict=True)]
+    # 其他任务占用显存时退回逐帧检测。先离开异常处理释放批量推理的中间张量。
+    del inputs
+    return [_boxes(rgb, device) for rgb in frames]
+
+
+def _filter_boxes(rgb, prediction, ids):
     labels, scores = prediction["labels"], prediction["scores"]
     selected = (((labels == ids["person"]) | (labels == ids["backpack"])) & (scores >= .38))
     selected |= (labels == ids["handbag"]) & (scores >= .16)
@@ -378,6 +398,33 @@ def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None, all
             return (), 0
         raise ValueError("没有找到可替换的人物。")
     backend = backend or segmentation_backend()
+    people, poses = _start_poses(rgb, boxes, accessories, device, backend)
+    if not people and not allow_empty:
+        raise ValueError("检测到人物，但没有得到可用的分割轮廓。")
+    return _finish_poses(rgb, people, poses, device, backend), len(boxes)
+
+
+def video_people(frames, device, backend):
+    """按输入顺序返回每帧的人物。检测和分割在调用线程执行，CPU 姿态最多预取三帧。"""
+    import torch
+
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    batch_size = 3 if device.startswith("cuda") else 1
+    pending = deque()
+    for start in range(0, len(frames), batch_size):
+        batch = frames[start:start + batch_size]
+        detections = _detect_batch(batch, device)
+        for rgb, (boxes, accessories) in zip(batch, detections, strict=True):
+            people, poses = _start_poses(rgb, boxes, accessories, device, backend) if boxes else ([], [])
+            pending.append((rgb, people, poses))
+            if len(pending) >= 3:
+                yield _finish_poses(*pending.popleft(), device, backend)
+    while pending:
+        yield _finish_poses(*pending.popleft(), device, backend)
+
+
+def _start_poses(rgb, boxes, accessories, device, backend):
     masks = iter(_mask_prompts(rgb, boxes + accessories, device, backend))
 
     people = []
@@ -403,12 +450,14 @@ def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None, all
             # 保留合并前的实例掩码供姿态筛选。下面的合并会创建新数组。
             poses.append(_POSE_POOL.submit(_local_pose, rgb, scoped, box))
             people.append(Person(box, scoped, None))
-    if not people:
-        if allow_empty:
-            return (), len(boxes)
-        raise ValueError("检测到人物，但没有得到可用的分割轮廓。")
     for box, mask in zip(accessories, masks, strict=True):
         _assign_accessory(people, mask, box)
+    return people, poses
+
+
+def _finish_poses(rgb, people, poses, device, backend):
+    if not people:
+        return ()
     # 按检测顺序取回结果，完成顺序不会改变人物与关节的对应关系。
     people = [replace(p, pose=f.result()) for p, f in zip(people, poses, strict=True)]
     _refine_raised_feet(people, rgb, device, backend)
@@ -417,7 +466,7 @@ def find_people(rgb: np.ndarray, device: str, *, backend: str | None = None, all
                 mask=_cover_extremities(person.mask, person.pose))
         for person in people
     ]
-    return tuple(sorted(people, key=lambda person: person.ground)), len(boxes)
+    return tuple(sorted(people, key=lambda person: person.ground))
 
 
 def inspect_people(rgb: np.ndarray, people: tuple[Person, ...]) -> np.ndarray:
