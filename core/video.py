@@ -99,10 +99,9 @@ def _consistent_sides(poses):
     return poses
 
 
-def _directions(poses, scores=None):
+def _directions(poses):
     """多数帧支持转头才切换素材，避免朝向在阈值两侧反复翻转。"""
-    if scores is None:
-        scores = np.array([facing_score(pose) for pose in poses])
+    scores = np.array([facing_score(pose) for pose in poses])
     initial = float(np.median(scores[:5]))
     direction = int(np.sign(initial)) if abs(initial) > .075 else 0
     directions = []
@@ -371,13 +370,9 @@ def _stabilize_frames(analyses):
         if all(len(analyses[index]) == 1 for index, _, _ in track):
             raw = _repair_edge_wrists(raw, track[0][2].mask.shape)
         poses, rear = _stabilize(raw)
-        scores = np.array([facing_score(p) for p in poses])
-        # 对称角色在正面两侧连续过渡。旧素材仍使用带滞回的离散朝向。
-        turns = np.convolve(np.pad(scores, 2, mode="edge"), np.array([1, 2, 3, 2, 1]) / 9., mode="valid")
-        hints = _directions(poses, scores)
         grounded = [
-            _foot_contacts(replace(pose, back_facing=facing >= .5, facing_hint=hint, turn_score=turn), person.mask)
-            for (_, _, person), pose, facing, hint, turn in zip(track, poses, rear, hints, turns, strict=True)
+            _foot_contacts(replace(pose, back_facing=facing >= .5, facing_hint=hint), person.mask)
+            for (_, _, person), pose, facing, hint in zip(track, poses, rear, _directions(poses), strict=True)
         ]
         for (index, person_index, person), pose in zip(track, _steady_contacts(grounded), strict=True):
             smoothed[index][person_index] = replace(person, pose=pose)

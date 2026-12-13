@@ -13,7 +13,6 @@ from .composite import (
     warp_sprite,
 )
 from .skinning import limb_mesh, skin_limb
-from .turning import TurnMap, build_turn_map
 from .vision import Pose, facing_score
 
 ARMS = ("shoulder", "elbow", "wrist")
@@ -32,7 +31,6 @@ class Rig:
     rear_torso: np.ndarray | None = None
     fitted: bool = False
     panels: np.ndarray | None = None
-    turn: TurnMap | None = None
 
 
 def _unit(vector):
@@ -275,11 +273,9 @@ def build_rig(rgba: np.ndarray, pose: Pose, profile: dict | None = None) -> Rig:
         panel_mask = np.maximum.reduce(masks)
         cloth = _clean_plate(rgba, scale, profile.get("panel_cleanup"), panel_mask)
         panels = _premultiply(cloth) * (panel_mask[:, :, None] / np.float32(255))
-    plate = _premultiply(body)
-    turn = build_turn_map(plate, pose, profile["turn"], scale.mean()) if profile and "turn" in profile else None
-    return Rig(plate, pose, textures, radii, terminals,
+    return Rig(_premultiply(body), pose, textures, radii, terminals,
                0 if profile is None else profile.get("facing", 0), rear,
-               fitted=bool(profile and profile.get("fitted")), panels=panels, turn=turn)
+               fitted=bool(profile and profile.get("fitted")), panels=panels)
 
 
 def _over(canvas, layer):
@@ -315,11 +311,6 @@ def _body_layer(rig, target, size, mirror, scale):
     src, dst = art.midpoint("shoulder"), target.midpoint("shoulder")
     source_down = _unit(art.midpoint("hip") - src)
     down = _unit(target.midpoint("hip") - dst)
-    turning = rig.turn is not None and not (target.back_facing and rig.rear_torso is not None)
-    if turning:
-        score = target.turn_score if target.turn_score is not None else facing_score(target)
-        mirror = score < 0
-        amount = float(np.clip(abs(score) / .18, 0., 1.))
     across = _cross(down) * (-1 if mirror else 1)
     shape_scale = _body_width(art, target, scale)
     basis = np.column_stack((source_down, _cross(source_down)))
@@ -332,10 +323,7 @@ def _body_layer(rig, target, size, mirror, scale):
         ears = [target.xy[name] for name in ("left_ear", "right_ear") if name in target.xy]
         if ears:
             head = np.mean(ears, axis=0)
-    nose = art.xy["nose"] - src
-    if turning:
-        nose = nose - basis[:, 1] * np.dot(nose, basis[:, 1]) * (1 - amount)
-    distance = head - (dst + transform @ nose)
+    distance = head - (dst + transform @ (art.xy["nose"] - src))
     limit = .35 * target.torso
     shift = inverse @ (distance * min(1., limit / max(float(np.linalg.norm(distance)), 1.)))
     yy, xx = np.indices((size[1], size[0]), dtype=np.float32)
@@ -356,12 +344,8 @@ def _body_layer(rig, target, size, mirror, scale):
     hip_roll = .45 * _joint_slope(target, "hip", down)
     tilt = roll + (hip_roll - roll) * _smooth_step(along / unit)
     correction = axial_shift * weight + lateral * (1 - weight) * tilt * (-1 if mirror else 1)
-    if turning:
-        uv = rig.turn.project(-lateral - lateral_shift, along - correction, amount)
-        map_x, map_y = uv[:, :, 0], uv[:, :, 1]
-    else:
-        map_x = sx - source_down[0] * correction + basis[0, 1] * lateral_shift
-        map_y = sy - source_down[1] * correction + basis[1, 1] * lateral_shift
+    map_x = sx - source_down[0] * correction + basis[0, 1] * lateral_shift
+    map_y = sy - source_down[1] * correction + basis[1, 1] * lateral_shift
     plate, ratio = prefilter_sprite(plate, scale * min(1., shape_scale))
     if ratio is not None:
         map_x = (map_x + .5) * ratio[0] - .5
@@ -524,9 +508,7 @@ def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     canvas = np.zeros((size[1], size[0], 4), np.float32)
     down = _unit(target.midpoint("hip") - target.midpoint("shoulder"))
     direction = target.facing_hint if target.facing_hint is not None else facing_score(target)
-    # 连续转向只改变头身的投影，不在越过正面时交换左右手脚的贴图。
-    mirror = bool(rig.turn is None and not (target.back_facing and rig.rear_torso is not None)
-                  and rig.facing * direction < -.09)
+    mirror = bool(not (target.back_facing and rig.rear_torso is not None) and rig.facing * direction < -.09)
     near, far = sorted(SIDES, key=lambda s: target.z[f"{s}_shoulder"] + target.z[f"{s}_hip"])
 
     width_scale = _body_width(rig.pose, target, body_scale)
