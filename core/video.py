@@ -12,6 +12,7 @@ import numpy as np
 
 from .composite import render_swap
 from .inpainting import inpaint_background
+from .lighting import LightMeter
 from .people import _foot_contacts, video_people
 from .video_cache import VideoAnalysisCache
 from .vision import facing_score, segmentation_backend
@@ -305,6 +306,38 @@ BATCH_FRAMES = 24
 TRACK_CONTEXT = 3
 
 
+def _foot_headings(poses):
+    """稳定接地时鞋头朝向。只在同一只脚连续可见的区间内取中值。"""
+    headings = [[None, None] for _ in poses]
+    for slot, side in enumerate(("left", "right")):
+        key = f"{side}_contact"
+        names = [f"{side}_{k}" for k in ("toe", "heel", "ankle")]
+        values = np.full(len(poses), np.nan)
+        for i, p in enumerate(poses):
+            if key in p.xy and all(k in p.xy for k in names):
+                toe, heel, ankle = (p.xy[k] for k in names)
+                if .04 * p.torso <= np.linalg.norm(toe - ankle) <= .45 * p.torso:
+                    values[i] = (toe[0] - .65 * heel[0] - .35 * ankle[0]) / p.torso
+        outward = 1 if side == "left" else -1
+        boundaries = np.flatnonzero(np.diff(np.r_[False, np.isfinite(values), False]))
+        for start, end in boundaries.reshape(-1, 2):
+            if end - start < 3:
+                continue
+            segment = values[start:end]
+            previous = poses[start].foot_heading[slot]
+            sign = np.sign(previous) if previous else outward
+            for i in range(start, end):
+                local = segment[_window(i - start, len(segment), 2)]
+                projected = float(np.median(local))
+                # 向内翻需要较强的证据。投影很短时沿用上一帧的方向。
+                if projected * outward <= -.13 and values[i] * outward < -.035:
+                    sign = -outward
+                elif projected * outward > -.035 and values[i] * outward > -.13:
+                    sign = outward
+                headings[i][slot] = sign * max(.001, abs(projected))
+    return [tuple(pair) for pair in headings]
+
+
 def _steady_contacts(poses):
     """在同一人物连续着地的短窗口内抑制鞋底抖动，保留跨步和离地。"""
     result = list(poses)
@@ -374,8 +407,9 @@ def _stabilize_frames(analyses):
             _foot_contacts(replace(pose, back_facing=facing >= .5, facing_hint=hint), person.mask)
             for (_, _, person), pose, facing, hint in zip(track, poses, rear, _directions(poses), strict=True)
         ]
-        for (index, person_index, person), pose in zip(track, _steady_contacts(grounded), strict=True):
-            smoothed[index][person_index] = replace(person, pose=pose)
+        headings = _foot_headings(grounded)
+        for (index, person_index, person), pose, feet in zip(track, _steady_contacts(grounded), headings, strict=True):
+            smoothed[index][person_index] = replace(person, pose=replace(pose, foot_heading=feet))
     return smoothed
 
 
@@ -447,12 +481,17 @@ def _analyze_frames(frames, device, backend, cache):
             yield group, False
 
 
-def _render_frames(items, renderer_for):
+def _render_frames(items, renderer_for, meter):
     """角色变形在 CPU 上并行执行。最多保留三帧图层，严格按输入顺序合成。"""
     def submit():
         for frame, group, mask in items:
             # 在提交线程惰性加载一次素材，各线程只读已构建的角色。
-            future = pool.submit(renderer_for(group), group, frame.shape[:2]) if group else None
+            future = None
+            if group:
+                draw = renderer_for(group)
+                # 提交前按顺序测光，各线程只读取自己的照明参数。
+                light = meter.sample(frame, mask) if draw.scene_light else None
+                future = pool.submit(draw, group, frame.shape[:2], light)
             yield frame, group, mask, future
 
     with ThreadPoolExecutor(max_workers=3, thread_name_prefix="draw") as pool:
@@ -498,6 +537,8 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
     def compose():
         nonlocal max_people, count, without_people, previous, reused
         for shot, begin, end in _shots(frames):
+            if begin == 0:
+                meter = LightMeter(fps)
             # 重叠窗口的帧只分析一次，显示的进度也不会倒退。
             fresh = [(index, frame) for index, frame in shot if index not in previous]
             groups = _analyze_frames([frame for _, frame in fresh], device, backend, cache)
@@ -539,11 +580,12 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
                     if original:
                         group = people[index - shot[0][0]]
                         previous[index] = tuple(
-                            replace(p, pose=replace(p.pose, facing_hint=q.pose.facing_hint))
+                            replace(p, pose=replace(p.pose, facing_hint=q.pose.facing_hint,
+                                                    foot_heading=q.pose.foot_heading))
                             if p.pose and q.pose else p for p, q in zip(original, group, strict=True)
                         )
             items = islice(zip(originals, people, masks, strict=True), begin, end)
-            for frame, group, mask, material in _render_frames(items, renderer_for):
+            for frame, group, mask, material in _render_frames(items, renderer_for, meter):
                 count += 1
                 max_people = max(max_people, len(group))
                 if not group:

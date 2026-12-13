@@ -12,6 +12,7 @@ from .composite import (
     soften_outline,
     warp_sprite,
 )
+from .lighting import ground_shadow, shade
 from .skinning import limb_mesh, skin_limb
 from .vision import Pose, facing_score
 
@@ -31,6 +32,8 @@ class Rig:
     rear_torso: np.ndarray | None = None
     fitted: bool = False
     panels: np.ndarray | None = None
+    scene_light: bool = False
+    steady_extremities: bool = False
 
 
 def _unit(vector):
@@ -209,6 +212,15 @@ def _rear_surface(body, pose, profile, scale):
     rear = body.copy()
     distance = cv2.distanceTransform(silhouette.astype(np.uint8), cv2.DIST_L2, 5)
     shade = .91 + .10 * np.clip(distance / max(1, pose.torso * .25), 0, 1)
+    if profile.get("scene_light"):
+        # 背面的肩胛和腰部只有低频起伏，不复制肚皮或正面五官。
+        axis = _unit(pose.midpoint("hip") - pose.midpoint("shoulder"))
+        sx, sy = pose.midpoint("shoulder")
+        x, y = (xx - sx) / pose.torso, (yy - sy) / pose.torso
+        lateral, along = x * axis[1] - y * axis[0], x * axis[0] + y * axis[1]
+        shoulders = np.exp(-((np.abs(lateral) - .23) / .22)**2 - ((along - .18) / .31)**2)
+        waist = np.exp(-(lateral / .48)**2 - ((along - .90) / .30)**2)
+        shade *= 1 + .065 * shoulders - .052 * waist
     rear[:, :, :3] = np.uint8(np.rint((cv2.resize(guess, (width, height)) * shade[:, :, None]).clip(0, 255)))
     return _premultiply(rear)
 
@@ -275,7 +287,9 @@ def build_rig(rgba: np.ndarray, pose: Pose, profile: dict | None = None) -> Rig:
         panels = _premultiply(cloth) * (panel_mask[:, :, None] / np.float32(255))
     return Rig(_premultiply(body), pose, textures, radii, terminals,
                0 if profile is None else profile.get("facing", 0), rear,
-               fitted=bool(profile and profile.get("fitted")), panels=panels)
+               fitted=bool(profile and profile.get("fitted")), panels=panels,
+               scene_light=bool(profile and profile.get("scene_light")),
+               steady_extremities=bool(profile and profile.get("steady_extremities")))
 
 
 def _over(canvas, layer):
@@ -462,14 +476,16 @@ def _folded_across_body(target, side, down):
     )
 
 
-def _terminal_direction(toe, heel, ankle, scale, stance, default):
+def _terminal_direction(toe, heel, ankle, scale, stance, default, heading=None):
     direction = toe - heel
     if stance:
         # 朝镜头的鞋不能直接把侧面贴图竖起来。压短鞋尖、加宽鞋面，
         # 由脚踝和鞋跟共同决定水平分量，近正面时保留双脚自然外展。
         stride = .65 * direction[0] + .35 * (toe[0] - ankle[0])
+        if heading is not None:
+            stride = heading * scale
         front = _smooth_step(1 - abs(stride) / max(.16 * scale, 1.))
-        if abs(stride) < .045 * scale:
+        if heading is None and abs(stride) < .045 * scale:
             stride = default[0]
         span = max(abs(stride), .09 * scale)
         slope = .44 + .31 * front
@@ -481,7 +497,7 @@ def _terminal_direction(toe, heel, ankle, scale, stance, default):
     return direction, 1.
 
 
-def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
+def render_rig(rig: Rig, target: Pose, size: tuple[int, int], *, light=None) -> np.ndarray:
     """只在关节附近构造变形网格，按原坐标返回完整透明图层。"""
     width, height = size
     points = np.array(list(target.xy.values()))
@@ -489,21 +505,21 @@ def render_rig(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     x0, y0 = np.maximum(0, np.floor(points.min(axis=0)).astype(int) - pad)
     x1, y1 = np.minimum(size, np.ceil(points.max(axis=0)).astype(int) + pad + 1)
     if x1 <= x0 or y1 <= y0 or (x1 - x0) * (y1 - y0) >= .8 * width * height:
-        return _render_layer(rig, target, size)
+        return _render_layer(rig, target, size, light=light)
     origin = np.array([x0, y0])
     local = replace(target, xy={name: point - origin for name, point in target.xy.items()})
-    layer = _render_layer(rig, local, (x1 - x0, y1 - y0))
+    layer = _render_layer(rig, local, (x1 - x0, y1 - y0), light=light)
     # 对夸张比例的素材，若轮廓或阴影接近内部裁剪边界，退回整图渲染。
     alpha = layer[:, :, 3]
     if ((x0 and alpha[:, :4].any()) or (x1 < width and alpha[:, -4:].any())
             or (y0 and alpha[:4].any()) or (y1 < height and alpha[-4:].any())):
-        return _render_layer(rig, target, size)
+        return _render_layer(rig, target, size, light=light)
     canvas = np.zeros((height, width, 4), np.uint8)
     canvas[y0:y1, x0:x1] = layer
     return canvas
 
 
-def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
+def _render_layer(rig: Rig, target: Pose, size: tuple[int, int], *, light=None) -> np.ndarray:
     body_scale = float(np.clip(target.torso / rig.pose.torso, .04, 6))
     canvas = np.zeros((size[1], size[0], 4), np.float32)
     down = _unit(target.midpoint("hip") - target.midpoint("shoulder"))
@@ -581,6 +597,11 @@ def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                 if contact is None and np.dot(_unit(direction), _unit(forearm)) < -.32:
                     direction = forearm
                     length_scale = None
+                if rig.steady_extremities and contact is None and open_hand is None:
+                    # 指尖模糊、掌心与腕点几乎重合时柔和地接回前臂方向。
+                    confidence = _smooth_step((np.linalg.norm(direction) / target.torso - .035) / .065)
+                    direction = _unit(forearm) * (1 - confidence) + _unit(direction) * confidence
+                    direction *= target.torso * .15
                 if open_hand is not None:
                     direction = np.mean(palm_tips, axis=0) - end
                     length_scale = np.clip(np.linalg.norm(direction) / max(np.linalg.norm(tip - start), 1),
@@ -601,7 +622,8 @@ def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
                 if toe is not None and .04 * target.torso <= length <= .45 * target.torso:
                     length_scale = float(np.clip(length / max(np.linalg.norm(tip - start), 1), scale * .65, scale * 1.45))
                     direction, foreshortening = _terminal_direction(
-                        toe, heel, end, target.torso, grounded, default)
+                        toe, heel, end, target.torso, grounded, default,
+                        target.foot_heading[SIDES.index(side)] if rig.steady_extremities else None)
                     if grounded:
                         length_scale = max(.84 * scale, length_scale) * foreshortening
                         scale *= 1. + .48 * (1. - foreshortening)
@@ -658,7 +680,10 @@ def _render_layer(rig: Rig, target: Pose, size: tuple[int, int]) -> np.ndarray:
     contacts = [(target.xy[key], width) for side in SIDES
                 for key, width in ((f"{side}_contact", 1.), (f"{side}_hand_contact", .6))
                 if key in target.xy]
-    if contacts:
+    if light is not None:
+        shade(canvas, target.torso, light)
+        ground_shadow(canvas, contacts, target.torso, light)
+    elif contacts:
         shadows = np.zeros_like(canvas)
         for point, width in contacts:
             paint_contact_shadow(shadows, point, target.torso * width)

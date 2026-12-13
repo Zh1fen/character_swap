@@ -9,6 +9,7 @@ from core.video import (
     _bridge_pose_gaps,
     _cover_edge_hands,
     _directions,
+    _foot_headings,
     _repair_edge_wrists,
     _stabilize,
     _steady_contacts,
@@ -27,6 +28,23 @@ def moved(pose, **points):
 
 
 class MotionTests(unittest.TestCase):
+    def test_shoe_heading_rejects_noise_and_resets_after_lift(self):
+        stance = moved(skeleton(), left_heel=(57, 115), left_contact=(57, 118))
+        forward = moved(stance, left_toe=(59, 118))
+        turned = moved(stance, left_toe=(48, 118))
+        track = [forward, forward, turned, forward, forward, turned, turned, turned]
+        headings = _foot_headings(track + [skeleton(), forward, forward])
+        self.assertTrue(all(x > 0 for x, _ in headings[:5]))
+        self.assertTrue(all(x < 0 for x, _ in headings[5:8]))
+        self.assertEqual(headings[8:], [(None, None)] * 3)
+        self.assertTrue(all(y is None for _, y in headings))
+
+    def test_shoe_heading_carries_between_windows(self):
+        foot = moved(skeleton(), left_contact=(57, 118), left_heel=(57, 115), left_toe=(53, 118))
+        history = replace(foot, foot_heading=(-.18, None))
+        self.assertLess(_foot_headings([history, foot, foot])[2][0], 0)
+        self.assertGreater(_foot_headings([foot, foot, foot])[2][0], 0)
+
     def test_stance_only_smooths_supported_still_foot(self):
         base = moved(skeleton(), left_contact=(56, 118))
         spike = moved(base, left_contact=(58, 120))

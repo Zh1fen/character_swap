@@ -13,6 +13,7 @@ from .characters import BUILTINS, character_sprite, draw_character
 from .composite import render_swap, stack_roles
 from .crowd import complete_crowd_mask, occluded_floor
 from .inpainting import inpaint_background
+from .lighting import measure
 from .materials import load_material, load_rig, place_material, role_files
 from .people import Person, find_people, inspect_people
 from .vision import image_array, segmentation_backend
@@ -58,7 +59,7 @@ def role_renderer(role, device, *, follow):
         if art_pose is not None and follow:
             rig = load_rig(path, artwork, art_pose)
 
-    def render(people, shape):
+    def render(people, shape, light=None):
         def layer(person):
             if not follow or person.pose is None:
                 floor = occluded_floor(person, people, shape)
@@ -67,10 +68,11 @@ def role_renderer(role, device, *, follow):
                                       width_cap=width_cap if len(people) > 1 else None, floor=floor)
             if builtin:
                 return draw_character(person.pose, shape[::-1], role_name)
-            return render_rig(rig, person.pose, shape[::-1])
+            return render_rig(rig, person.pose, shape[::-1], light=light)
 
         return stack_roles((layer(person) for person in people), shape)
 
+    render.scene_light = bool(rig and rig.scene_light)
     return render
 
 
@@ -95,7 +97,8 @@ def replace_people(
 
     follow_count = sum(follow and person.pose is not None for person in previous.people)
     render = role_renderer(role, device, follow=follow_count > 0)
-    material = render(previous.people, rgb.shape[:2])
+    light = measure(rgb, previous.mask) if render.scene_light else None
+    material = render(previous.people, rgb.shape[:2], light)
     margin = max(4, round(min(rgb.shape[:2]) * .009))
     result = render_swap(
         rgb, previous.mask, material, margin=margin, repair=restore if quality else None,
