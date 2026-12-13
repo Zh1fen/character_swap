@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>让角色跟着人动 · 计算机视觉课程项目</title>
+<link rel="stylesheet" href="vendor/reveal.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="reveal"><div class="slides">
+
+<section class="cover" data-time="20" data-by="A" data-title="让角色跟着人动">
+
+<div class="spot"><img src="media/role.png" alt="原始角色素材，右手在身前，左手抬起" class="hero"></div>
+<div class="subject">计算机视觉课程项目</div>
+<h1>让角色<br><em>跟着人动</em></h1>
+<p class="subtitle">基于人体姿态估计的二维角色迁移</p>
+<div class="authors"><div><span class="name" data-person="A">成员 A</span><small>人体感知</small></div><div><span class="name" data-person="B">成员 B</span><small>角色合成</small></div></div>
+
+<aside class="notes">
+<ul><li>大家好。请看这个举着手的小黄人。我们只有这张固定姿势的角色图，要是给它一段真人舞蹈，它能不能跟着跳？先看这四秒钟。</li></ul>
+<details><summary>资料与出处</summary><ul><li>角色来自项目素材 dot-naiwa-0204.png。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/README.md">README.md</a></li></ul></details>
+</aside>
+</section>
+
+<section class="demo night" data-time="30" data-by="A" data-title="四秒钟的舞蹈，逐帧看角色怎么动">
+<header><span>动作迁移</span><span class="pg">02　/　11</span></header>
+<h2>四秒钟的舞蹈，逐帧看角色怎么动</h2>
+<div class="film n3"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/triptych.mp4" poster="media/triptych.jpg" aria-label="真人原片、人体轮廓与骨架、角色合成"></video></div>
+<div class="legends"><span>真人原片</span><span>人体轮廓与骨架</span><span>角色合成</span></div>
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="100" value="1" data-rate="25" aria-label="按帧预览"><output>001 / 100</output></div></div>
+
+<aside class="notes">
+<ul><li>左边是舞者，中间是程序逐帧找到的轮廓和关节，右边是合成结果。我在抬腿处暂停，大家可以对比膝盖的弯曲角度和脚的位置。小黄人保留了原本的体型，手脚却跟着舞者移动。接下来我们先看中间这些点和线是怎样得到的。</li><li><b>暂停在伸臂或抬腿的一帧，拖动进度条对照三栏。</b></li></ul>
+<details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://www.pexels.com/video/video-of-a-man-dancing-7571381/">Antoni Shkraba，Pexels 7571381</a>，截取第 7 至 11 秒。</li><li>三栏逐帧同步。中间为 inspect_people 输出，右侧为 f8a226f 版本合成结果。</li></ul></details>
+</aside>
+</section>
+
+<section class="pose" data-time="45" data-by="A" data-title="轮廓标出人物范围，关节点决定姿势">
+<header><span>人体感知</span><span class="pg">03　/　11</span></header>
+<h2>轮廓标出人物范围，关节点决定姿势</h2>
+<div class="gallery">
+<figure><img src="media/river-original.png" alt="原始照片"><figcaption>原始照片</figcaption></figure>
+<figure><img src="media/river-pose.png" alt="掩码与关节点"><figcaption>掩码与关节点</figcaption></figure>
+<figure><img src="media/river-result.png" alt="角色跟随姿态"><figcaption>角色跟随姿态</figcaption></figure>
+</div>
+<p class="reason">SAM 2 分出人物轮廓。RTMW-L 估计全身关键点，程序再根据脚踝和鞋底的位置确定支撑点。</p>
+
+<aside class="notes">
+<ul><li>以河边的单脚站立为例。Faster R-CNN 先找人，SAM 2 在框内分出人体轮廓，告诉系统原来哪些像素要移除。RTMW-L 估计全身 133 个关键点，程序再筛选肩、髋、踝等位置，检查关节是否属于这个人。只有轮廓，我们不知道腿该怎样弯。只有骨架，又无法判断哪块背景需要修补。请看中图抬起的脚，它应该贴近另一条腿。</li></ul>
+<details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Woman_yoga_pose.jpg">BodyBendYoga / Nappy.co，Woman yoga pose</a>，CC0 1.0。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/people.py">core/people.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/wholebody.py">core/wholebody.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/workbench.py">core/workbench.py</a></li></ul></details>
+</aside>
+</section>
+
+<section class="group night" data-time="40" data-by="A" data-title="舞者靠近时，怎样跟住同一个人？">
+<header><span>多人跟踪</span><span class="pg">04　/　11</span></header>
+<h2>舞者靠近时，怎样跟住同一个人？</h2>
+<div class="film n2"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/group.mp4" poster="media/group.jpg" aria-label="查尔斯顿原片、多人合成"></video></div>
+<div class="legends"><span>查尔斯顿原片</span><span>多人合成</span></div>
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="60" value="1" data-rate="16" aria-label="按帧预览"><output>001 / 060</output></div></div>
+<p class="reason">先比较相邻帧的检测框，再根据人物掩码的重叠程度做一对一匹配。</p>
+<footer><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Charleston-dance.webm">ARTSEDGE The Kennedy Center，Charleston-dance.webm</a>，<a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>。截取、裁剪、静音、慢放，右侧替换人物。</footer>
+<aside class="notes">
+<ul><li>请看最前面这对舞者，两个人靠近时，检测框会互相重叠。我们先把位置差得太远的候选排除，再比较人体区域实际重叠了多少，按得分从高到低做一对一匹配。同一个人的关节才能放在一起平滑。切镜时清空历史。这个方法只能在短时间内跟踪，长时间完全遮挡后仍可能配错人。</li></ul>
+<details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Charleston-dance.webm">ARTSEDGE The Kennedy Center，Charleston-dance.webm</a>，<a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>。截取、裁剪、静音、慢放，右侧替换人物。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/video.py">core/video.py</a> 中的 _stabilize_frames 和 _shots。</li></ul></details>
+</aside>
+</section>
+
+<section class="shoes" data-time="50" data-by="A" data-title="同一段开合跳，左脚鞋尖换了几次方向？">
+<header><span>稳定性实验</span><span class="pg">05　/　11</span></header>
+<h2>同一段开合跳，左脚鞋尖换了几次方向？</h2>
+<p class="sub">固定 75 帧人体姿态，只改变接地时的鞋尖方向判断。两侧同步慢放。</p>
+<div class="film n2"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/shoes.mp4" poster="media/shoes.jpg" aria-label="逐帧判断、连续接地时参考相邻帧"></video></div>
+<div class="legends"><span>逐帧判断</span><span>连续接地时参考相邻帧</span></div>
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="75" value="1" data-rate="10" aria-label="按帧预览"><output>001 / 075</output></div></div>
+<div class="counts"><div class="count"><b>7<small> 次</small></b><div><h3>逐帧判断</h3><p>第 10、17、20、21、22、33、60 帧</p></div></div><div class="count"><b>2<small> 次</small></b><div><h3>参考相邻帧</h3><p>第 43、60 帧</p></div></div></div>
+<p class="limit">按相邻帧中左脚水平朝向的正负变化计数。真实转向也会计入，因此切换次数不能直接代表错误率。</p>
+
+<aside class="notes">
+<ul><li>这里看人物自己的左脚，也就是每半幅画面中靠右的那只鞋。脚尖正对镜头时，几个像素的定位误差就可能让它左右翻面。我们只在连续接地时取最多五帧的中位数，还要求当前帧也支持这次转向。逐帧判断在第 20 到 22 帧连续切换了三次，稳定后这三次都没有了。剩下两次是否正确，需要人工标注才能判断。到这里，我们把每个人的掩码和姿态交给负责角色合成的同学。</li><li><b>拖到第 19 帧，用句号键逐帧查看第 20 至 22 帧。</b></li></ul>
+<details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://www.pexels.com/video/woman-doing-jumping-jacks-5025960/">olia danilevich，Pexels 5025960</a>，截取第 6 至 9 秒。</li><li>项目对照实验，逐帧与稳定模式共用人体分析。第 1 帧起计，75 帧均有有效方向。原速 25 帧每秒，对照按 10 帧每秒播放。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/video.py">core/video.py</a> 中的 _foot_headings 和 <a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/articulation.py">core/articulation.py</a> 中的 _terminal_direction。</li></ul></details>
+</aside>
+</section>
+
+<section class="rig night" data-time="45" data-by="B" data-title="让一张贴图沿着手肘和膝盖弯曲">
+<header><span>角色变形</span><span class="pg">06　/　11</span></header>
+<h2>让一张贴图沿着手肘和膝盖弯曲</h2>
+<div class="split"><div class="film n2"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/bending.mp4" poster="media/bending.jpg" aria-label="四肢网格、合成结果"></video></div>
+<div class="legends"><span>四肢网格</span><span>合成结果</span></div>
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="100" value="1" data-rate="25" aria-label="按帧预览"><output>001 / 100</output></div></div>
+<div class="copy"><h3>先对齐躯干</h3><p>根据肩、髋和头部的位置，确定角色的大小与倾斜角度。</p>
+<h3>再弯曲四肢</h3><p>每条肢体用 21 个截面构成 40 个三角形。关节两侧共用贴图坐标，弯折时不易露出接缝。</p></div></div>
+
+<aside class="notes">
+<ul><li>接过骨架后，我们先把角色的躯干对齐。大家看左边的青色网格，尤其是膝盖转弯的位置。直接旋转两块独立贴图，弯折处容易裂开。我们把一条手臂展开成连续纹理，再让三角形随肩、肘、腕移动。相邻截面之间有两个三角形，所以 21 个截面形成 40 个三角形。关节严重折叠时，程序改用距离场绘制，避免三角形翻转。</li></ul>
+<details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://www.pexels.com/video/video-of-a-man-dancing-7571381/">Antoni Shkraba，Pexels 7571381</a>，截取第 7 至 11 秒。</li><li>青色网格为项目调试可视化，展示网格变形阶段。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/skinning.py">core/skinning.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/articulation.py">core/articulation.py</a></li></ul></details>
+</aside>
+</section>
+
+<section class="repair" data-time="45" data-by="B" data-title="角色没盖住的裤腿，怎么消掉？">
+<header><span>背景修复</span><span class="pg">07　/　11</span></header>
+<h2>角色没盖住的裤腿，怎么消掉？</h2>
+<div class="split"><div><div class="wipe" tabindex="0" role="slider" aria-label="直接覆盖与背景修复对比" aria-valuemin="0" aria-valuemax="100" aria-valuenow="36">
+<img src="media/parkour-result.png" alt="修复后"><img src="media/parkour-direct.png" alt="直接覆盖" class="raw"><div class="handle"></div></div>
+<div class="legends"><span>直接覆盖</span><span>修复后</span></div></div>
+<div class="copy"><img src="media/parkour-mask.png" alt="露出的原人物区域">
+<h3>只修补白色区域</h3><p>从原人物区域中扣掉新角色遮住的部分。LaMa 补全剩余区域的背景，再柔化边缘。</p></div></div>
+
+<aside class="notes">
+<ul><li>左边第一位角色的两侧还能看到原人物的裤腿。我把分界线往左拖，墙面就露出来了。右侧白色是原人物被移除后，新角色没有遮住的区域。我们把几个人的移除区域合并后一起修复，只写回露出的部分，再柔化边缘。这可以减少对原图其余区域的修改。修补出来的纹理只是估计，不能保证和真实背景完全一致。</li><li><b>向右拖动分界线展示裤腿残留，再向左拖动展示修复结果。</b></li></ul>
+<details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Four_guys_doing_Parkour_(2008).jpg">Arber57，Four guys doing Parkour (2008)</a>，公有领域。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/composite.py">core/composite.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/inpainting.py">core/inpainting.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/workbench.py">core/workbench.py</a></li></ul></details>
+</aside>
+</section>
+
+<section class="light night" data-time="35" data-by="B" data-title="让角色站稳在树荫下">
+<header><span>环境光与阴影</span><span class="pg">08　/　11</span></header>
+<h2>让角色站稳在树荫下</h2>
+<div class="split"><div class="duo"><figure><img src="media/yellow4-river-tree.png" alt="原贴图亮度"><figcaption>原贴图亮度</figcaption></figure><figure><img src="media/river-result.png" alt="环境光与接触阴影"><figcaption>环境光与接触阴影</figcaption></figure></div>
+<div class="copy"><h3>让高光随环境变化</h3><p>排除人物后，从背景估计亮度、色偏和侧光方向。视频里平滑相邻帧的测光值。</p>
+<h3>让脚底贴住石面</h3><p>支撑脚附近的阴影最深，向背光侧逐渐变淡。抬起的脚不在石面上投影。</p></div></div>
+
+<aside class="notes">
+<ul><li>对比同一张照片，留意树荫下的肚皮和石头上的支撑脚。我们用背景里偏亮、低饱和的区域估计色偏，尽量避免树叶把整个角色染绿。再根据像素到轮廓的距离估计表面起伏，限制浅色区域的增亮幅度。脚底只添加局部软阴影，仍然没有完整的三维地面模型。</li></ul>
+<details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Woman_yoga_pose.jpg">BodyBendYoga / Nappy.co，Woman yoga pose</a>，CC0 1.0。</li><li>左图为 d956673，右图为 f8a226f。除光照外，右图也包含手脚稳定更新。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/lighting.py">core/lighting.py</a></li></ul></details>
+</aside>
+</section>
+
+<section class="turn" data-time="30" data-by="B" data-title="为什么放弃了连续转头？">
+<header><span>方案取舍</span><span class="pg">09　/　11</span></header>
+<h2>为什么放弃了连续转头？</h2>
+<div class="split"><div class="duo"><figure><img src="media/yawfinal.jpg" alt="连续转头试验"><figcaption>连续转头试验</figcaption></figure><figure><img src="media/yellow4.jpg" alt="保留原贴图"><figcaption>保留原贴图</figcaption></figure></div>
+<div class="copy"><h3>同一帧，两张脸</h3><p>从一张侧脸推算正面时，眼睛的间距变了，嘴也变短了。</p>
+<h3>保留角色原貌</h3><p>最终沿用原来的五官和左右朝向，代价是转向时偶尔会有跳变。</p></div></div>
+
+<aside class="notes">
+<ul><li>两张图取自开合跳的同一帧。左图把侧脸推向正面，眼睛的位置变了，嘴也变短了。虽然方向过渡更连续，角色看上去却不太像原来的样子。我们最终撤回这次改动。如果以后能拿到正、侧、背多个视角，可以再测试用不同贴图做过渡。</li></ul>
+<details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://www.pexels.com/video/woman-doing-jumping-jacks-5025960/">olia danilevich，Pexels 5025960</a>，截取第 6 至 9 秒。</li><li>第 7 帧局部。左图为连续转头试验，右图为恢复的原造型。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/commit/d690a40">撤回连续转头的提交 d690a40</a></li></ul></details>
+</aside>
+</section>
+
+<section class="result" data-time="35" data-by="B" data-title="四段视频共 331 帧，每帧都检测到人物">
+<header><span>测试结果</span><span class="pg">10　/　11</span></header>
+<h2>四段视频共 331 帧，每帧都检测到人物</h2>
+<div class="split"><div><table><thead><tr><th>测试片段</th><th>输出帧数</th><th>单帧最多人数</th><th>无人帧</th></tr></thead><tbody>
+<tr><td>现代舞</td><td>100</td><td>1</td><td>0</td></tr><tr><td>开合跳</td><td>75</td><td>1</td><td>0</td></tr><tr><td>查尔斯顿群舞</td><td>60</td><td>7</td><td>0</td></tr><tr><td>黑白单人舞</td><td>96</td><td>1</td><td>0</td></tr>
+</tbody></table>
+<p>这里统计的是整帧无人检出的次数。即使每帧都有人，系统仍可能漏掉某位舞者，或在遮挡后跟错人。</p></div>
+<div class="film n1"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/gray.mp4" poster="media/gray.jpg" aria-label="黑白单人舞，局部画面"></video></div>
+<div class="legends"><span>黑白单人舞，局部画面</span></div>
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="96" value="1" data-rate="24" aria-label="按帧预览"><output>001 / 096</output></div></div></div>
+
+<aside class="notes">
+<ul><li>这批回归测试固定了四个输入片段和同一张角色图。程序共输出 331 帧，没有整帧检测不到人的情况。这个统计很容易被误读。例如画面中有六个人，系统只找到五个，这一帧也会算作有人。因此我们只能说这四段没有无人帧。要评估准确率，需要逐人标注，再检查漏检、身份错配和动作误差。</li></ul>
+<details><summary>资料与出处</summary><ul><li>项目 f8a226f 合成日志 final.log。四段均复用已有的 SAM 2 人体分析。无人帧对应 empty_frames，单帧最多人数对应 people。</li><li><a target="_blank" rel="noopener" href="https://www.pexels.com/video/video-of-a-man-dancing-7571381/">Antoni Shkraba，Pexels 7571381</a>，截取第 7 至 11 秒。</li><li><a target="_blank" rel="noopener" href="https://www.pexels.com/video/woman-doing-jumping-jacks-5025960/">olia danilevich，Pexels 5025960</a>，截取第 6 至 9 秒。</li><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Charleston-dance.webm">ARTSEDGE The Kennedy Center，Charleston-dance.webm</a>，<a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>。截取、裁剪、静音、慢放，右侧替换人物。</li><li><a target="_blank" rel="noopener" href="https://www.pexels.com/video/857070/">Vimeo，Pexels 857070</a>，截取第 4 至 8 秒。</li></ul></details>
+</aside>
+</section>
+
+<section class="close night" data-time="25" data-by="B" data-title="从人体姿态到角色动作">
+<header><span>课程项目分工</span><span class="pg">11　/　11</span></header>
+<h2>从人体姿态到角色动作</h2>
+<div class="team">
+<div class="copy"><h3><span class="name" data-person="A">成员 A</span>　人体感知</h3><p>检测和分割人物，估计关节位置，跟踪同一个人的动作。</p>
+<h3><span class="name" data-person="B">成员 B</span>　角色合成</h3><p>让角色随骨架变形，修补背景，调整光照并导出视频。</p>
+<strong>欢迎提问</strong></div>
+<div><button class="stage" aria-label="切换骨架与合成画面" title="切换骨架与合成画面">
+<img src="media/stage-pose.png" alt="舞台照片的骨架预览"><img src="media/stage-result.png" alt="舞台照片的合成结果"></button>
+<p>舞台照片里有 10 人跟随姿态，另有 1 人因关节信息不足，保留了素材姿势。</p></div></div>
+
+<aside class="notes">
+<ul><li>我们的两部分通过每个人的检测框、掩码和姿态衔接。最后这张舞台照片能看出一个局限，11 个人里有 1 人没有可靠的骨架，我们保留了素材本来的姿势。下一步最值得做的是标注遮挡和转身片段，分别检查人体识别与角色变形。谢谢大家，欢迎提问。</li></ul>
+<details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:CompetitiveDanceGroup.jpg">Jim Lamberson (Lambtron)，CompetitiveDanceGroup</a>，公有领域。</li><li>舞台照片运行记录，people 为 11，fallback 为 1。分工沿用项目 README 中的课程项目分工计划。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/README.md">README.md</a></li></ul></details>
+</aside>
+</section>
+</div></main>
+<div id="tip" role="status"></div>
+<script src="vendor/reveal.js"></script>
+<script src="live.js"></script>
+</body>
+</html>

@@ -1,0 +1,573 @@
+/* A 1280 × 720 artboard for both reveal.js and the print export. */
+:root {
+  --type: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --blue: #2f42db;
+  --sun: #ffdc52;
+  --paper: #f7f6ee;
+  --ink: #101535;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: #090e24;
+  font-family: var(--type);
+}
+.reveal {
+  font: 24px/1.5 var(--type);
+  color: var(--ink);
+  --r-link-color: var(--sun);
+}
+.reveal .slides > section {
+  --accent: var(--blue);
+  --surface: var(--paper);
+  --muted: #444969;
+  --rule: #c2c5d5;
+  box-sizing: border-box;
+  width: 1280px;
+  height: 720px;
+  padding: 32px 60px 16px;
+  overflow: hidden;
+  background: var(--surface);
+  text-align: left;
+  color: var(--ink);
+}
+.reveal .slides > section.night {
+  --accent: var(--sun);
+  --surface: #101534;
+  --muted: #d4d9ef;
+  --rule: #515975;
+  color: white;
+}
+.reveal :is(h1, h2, h3, p, figure, video, img) {
+  margin: 0;
+  padding: 0;
+}
+.reveal :is(img, video) {
+  display: block;
+  width: 100%;
+  max-height: none;
+  max-width: none;
+  height: auto;
+}
+.reveal header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.12em;
+}
+.reveal .pg {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+  font-size: 16px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.reveal h2 {
+  margin: 12px 0 30px;
+  font-size: 47px;
+  line-height: 64px;
+  font-weight: 850;
+  letter-spacing: -0.038em;
+}
+.reveal h3 {
+  font-size: 29px;
+  line-height: 1.4;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+}
+.reveal p {
+  font-size: 24px;
+  line-height: 1.6;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.reveal figcaption,
+.legends {
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 34px;
+  text-align: center;
+  margin-top: 13px;
+}
+.reveal .legends {
+  display: flex;
+  justify-content: space-between;
+}
+.legends span {
+  flex: 1;
+}
+.reveal .legends span + span:last-child,
+.duo figure + figure figcaption,
+.gallery figure:last-child figcaption {
+  color: var(--accent);
+}
+.reveal a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+.reveal footer {
+  position: absolute;
+  bottom: 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.reveal .progress {
+  height: 3px;
+  color: var(--sun);
+}
+.reveal .slides section aside.notes,
+.reveal .controls {
+  display: none !important;
+}
+.reveal.overview .slides section {
+  outline: 5px solid #626d92;
+}
+.reveal.overview .slides section.present {
+  outline: 7px solid var(--sun);
+}
+
+/* The transparent asset is kept at its original aspect ratio. */
+.reveal .slides > section.cover {
+  padding: 59px 74px;
+  color: white;
+  background:
+    radial-gradient(ellipse 70% 95% at 79% 80%, #98a1ff 0, #525cfd 44%, transparent 76%),
+    linear-gradient(115deg, #192aca, #3547f2 65%, #2933db);
+}
+.cover .spot {
+  position: absolute;
+  right: 23px;
+  top: 41px;
+  width: 634px;
+}
+.cover .spot::before {
+  content: "";
+  position: absolute;
+  inset: 90% 0 -3% 0;
+  background:
+    radial-gradient(ellipse 20% 19% at 25% 43%, #131346bb, transparent),
+    radial-gradient(ellipse 25% 21% at 75% 45%, #131346b0, transparent),
+    radial-gradient(ellipse 50% 48% at 51% 52%, #1420a77d, transparent);
+  filter: blur(6px);
+}
+.reveal .hero {
+  position: relative;
+  filter: drop-shadow(0 21px 16px #18108036);
+}
+.subject {
+  font-size: 22px;
+  letter-spacing: 0.17em;
+  font-weight: 650;
+}
+.reveal .cover h1 {
+  font-size: 134px;
+  font-weight: 950;
+  line-height: 1.04;
+  margin: 80px 0 32px -4px;
+  letter-spacing: -0.065em;
+  transform: skew(-8deg);
+  width: max-content;
+}
+.cover h1 em {
+  color: var(--sun);
+  font-style: normal;
+  display: inline-block;
+  margin-left: 18px;
+}
+.reveal .cover .subtitle {
+  color: white;
+  font-size: 27px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+}
+.authors {
+  position: absolute;
+  bottom: 55px;
+  display: flex;
+  gap: 50px;
+  font-size: 22px;
+  font-weight: 650;
+}
+.authors div {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+.authors small {
+  color: #d3dcff;
+  font-size: 18px;
+  font-weight: 450;
+}
+
+/* Single encoded streams keep comparison frames in sync. */
+.film {
+  min-width: 0;
+}
+.frame {
+  position: relative;
+  overflow: hidden;
+}
+.frame video {
+  cursor: pointer;
+}
+.n2 .frame::after,
+.n3 .frame::after,
+.n3 .frame::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 50%;
+  width: 10px;
+  transform: translateX(-50%);
+  background: var(--surface);
+  pointer-events: none;
+}
+.n3 .frame::after {
+  left: 33.3333%;
+}
+.n3 .frame::before {
+  left: 66.6667%;
+}
+.scrub {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  height: 36px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.scrub button {
+  color: var(--accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: bold 19px var(--type);
+  width: 24px;
+  padding: 0;
+}
+.scrub input {
+  flex: 1;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  touch-action: none;
+}
+.scrub output {
+  min-width: 84px;
+  text-align: right;
+}
+.reveal .demo .film {
+  margin-top: 48px;
+}
+.reveal .demo .legends {
+  margin-top: 18px;
+}
+.reveal .demo .scrub {
+  margin-top: 26px;
+}
+.gallery {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 22px;
+}
+.reveal .gallery img {
+  height: 425px;
+  width: 324px;
+  object-fit: cover;
+  object-position: center 90%;
+}
+.reveal .reason {
+  margin-top: 27px;
+  text-align: center;
+  font-size: 22px;
+}
+.reveal .group h2 {
+  margin-bottom: 18px;
+}
+.group .film {
+  width: 1010px;
+  margin: auto;
+}
+.reveal .group .reason {
+  margin-top: 10px;
+}
+.group .scrub {
+  margin-top: 6px;
+}
+.group .legends {
+  margin-top: 7px;
+}
+.reveal .group footer {
+  left: 60px;
+}
+.reveal .shoes h2 {
+  margin-bottom: 8px;
+}
+.reveal .shoes .sub {
+  margin: 0 0 25px;
+  font-size: 22px;
+}
+.reveal .shoes .legends {
+  display: none;
+}
+.shoes .scrub {
+  margin-top: 7px;
+}
+.counts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 8px 0 12px;
+}
+.count {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.count:nth-child(2) {
+  color: var(--accent);
+  padding-left: 26px;
+}
+.reveal .count b {
+  font-size: 86px;
+  font-weight: 850;
+  line-height: 1.24;
+  letter-spacing: -0.04em;
+}
+.count small {
+  font-size: 24px;
+  letter-spacing: 0;
+}
+.reveal .count h3 {
+  font-size: 25px;
+}
+.reveal .count p,
+.reveal .limit {
+  font-size: 19px;
+}
+.reveal .limit {
+  padding-top: 13px;
+  border-top: 1px solid var(--rule);
+}
+
+/* Technical examples */
+.split {
+  display: grid;
+  grid-template-columns: 680px 1fr;
+  gap: 64px;
+  align-items: center;
+}
+.reveal .copy h3 + p {
+  margin-top: 9px;
+}
+.reveal .copy p + h3 {
+  margin-top: 38px;
+}
+.reveal .night .copy h3 {
+  color: var(--accent);
+}
+.reveal .rig .split {
+  grid-template-columns: 750px 1fr;
+  gap: 54px;
+  margin-top: 64px;
+}
+.reveal .rig .copy {
+  padding-bottom: 60px;
+}
+.reveal .repair .split {
+  grid-template-columns: 644px 1fr;
+  gap: 70px;
+}
+.wipe {
+  --x: 36%;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4/3;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.wipe img {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.raw {
+  clip-path: inset(0 calc(100% - var(--x)) 0 0);
+}
+.handle {
+  position: absolute;
+  left: var(--x);
+  width: 4px;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  background: var(--sun);
+}
+.handle:after {
+  content: "‹  ›";
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  transform: translate(-50%, -50%);
+  white-space: pre;
+  color: var(--ink);
+  width: 52px;
+  height: 52px;
+  line-height: 46px;
+  font-size: 30px;
+  text-align: center;
+  border-radius: 50%;
+  background: var(--sun);
+  font-weight: 700;
+}
+.reveal .repair .legends span {
+  flex: none;
+}
+.reveal .repair .copy img {
+  height: 254px;
+  background: black;
+  object-fit: contain;
+  margin-bottom: 24px;
+}
+.reveal .repair .copy {
+  margin-bottom: 40px;
+}
+.duo {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.reveal .light .split {
+  grid-template-columns: 654px 1fr;
+}
+.reveal .light .copy {
+  margin-bottom: 45px;
+}
+.reveal .turn .split {
+  margin-top: 65px;
+}
+.reveal .turn .copy {
+  padding-bottom: 35px;
+}
+.reveal .result .split {
+  grid-template-columns: 670px 412px;
+  gap: 78px;
+  margin-top: 44px;
+}
+.reveal table {
+  width: 100%;
+  font-size: 24px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.reveal :is(td, th) {
+  border-bottom: 1px solid var(--rule);
+  text-align: right;
+  padding: 16px 2px;
+}
+.reveal :is(td, th):first-child {
+  text-align: left;
+}
+.reveal th {
+  font-size: 21px;
+  color: var(--accent);
+}
+.reveal .result p {
+  margin-top: 32px;
+  font-size: 22px;
+}
+.reveal .result .split > div:first-child {
+  padding-bottom: 60px;
+}
+
+/* Closing frame mirrors the cover palette. */
+.reveal .slides > .close {
+  background: linear-gradient(124deg, #1c2ed3, #3947ec 68%, #4a56fa);
+  --muted: #f1f1ff;
+}
+.team {
+  display: grid;
+  grid-template-columns: 432px 1fr;
+  gap: 64px;
+  align-items: center;
+  margin-top: 46px;
+}
+.reveal .team strong {
+  display: block;
+  margin-top: 56px;
+  font-size: 51px;
+  font-weight: 850;
+  transform: skew(-7deg);
+  width: max-content;
+}
+.reveal .stage {
+  position: relative;
+  cursor: pointer;
+  display: block;
+  width: 100%;
+  border: none;
+  padding: 0;
+  background: none;
+}
+.stage img:first-child {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.stage.pose img:first-child {
+  opacity: 1;
+}
+.reveal .team > div + div p {
+  margin-top: 12px;
+  font-size: 20px;
+}
+#tip {
+  font: 16px var(--type);
+  padding: 10px 20px;
+  position: fixed;
+  bottom: 5%;
+  right: 4%;
+  background: #101535ed;
+  color: white;
+  z-index: 30;
+  pointer-events: none;
+  opacity: 0;
+  transition: 0.2s;
+}
+#tip.on {
+  opacity: 1;
+}
+
+@page {
+  size: 1280px 720px;
+  margin: 0;
+}
+body.static {
+  background: white;
+}
+.static .slides > section {
+  display: block;
+  position: relative;
+  break-after: page;
+}
+.static .slides > section:last-child {
+  break-after: auto;
+}
+.static .handle:after,
+.static .scrub {
+  display: none;
+}
+.static .reveal .group .reason {
+  margin-top: 24px;
+}

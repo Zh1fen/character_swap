@@ -1,0 +1,82 @@
+"""用不联网的浏览器检查本地源码、离线导出、讲稿和视频逐帧播放。"""
+import argparse
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent
+
+
+def check(browser, path):
+    errors = []
+    context = browser.new_context(offline=True, viewport={"width": 1280, "height": 720})
+    page = context.new_page()
+    page.set_default_timeout(6000)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(path.as_uri())
+    page.wait_for_function("window.Reveal && Reveal.isReady()")
+    assert page.evaluate("Reveal.getTotalSlides()") == 11
+    assert page.locator("section.cover img").count() == 1
+    page.evaluate("Promise.all(Array.from(document.images, image => image.decode()))")
+    for width, height in [(1024, 768), (1920, 1080), (1280, 720)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(280)
+        box = page.locator("section.cover").bounding_box()
+        assert box["width"] <= width + 1 and box["height"] <= height + 1
+    names = iter(["讲解人甲", "讲解人乙"])
+    page.on("dialog", lambda dialog: dialog.accept(next(names)))
+    page.keyboard.press("e")
+    assert page.locator(".authors .name").all_text_contents() == ["讲解人甲", "讲解人乙"]
+    with page.expect_popup() as popup:
+        page.keyboard.press("s")
+    speaker = popup.value
+    speaker.locator("#forward").click()
+    page.wait_for_function("Reveal.getIndices().h === 1")
+    assert "02 / 11" in speaker.locator("#number").inner_text()
+    speaker.close()
+
+    for i in range(11):
+        page.evaluate("i => Reveal.slide(i)", i)
+        page.wait_for_timeout(370)
+        slide = page.locator("section.present")
+        assert slide.evaluate("s => s.scrollHeight <= 720 && s.scrollWidth <= 1280"), i + 1
+        video = slide.locator("video")
+        if video.count():
+            page.wait_for_function("""() => {
+                const v = Reveal.getCurrentSlide().querySelector('video');
+                return v.currentTime > 0 && !v.paused && v.readyState >= 2;
+            }""")
+            slider = slide.locator('input[type=range]')
+            frame_count = round(video.evaluate("v => v.duration") * float(slider.get_attribute("data-rate")))
+            assert frame_count == int(slider.get_attribute("max")), (i, frame_count)
+            slider.fill("19")
+            page.wait_for_function("document.querySelector('section.present output').value.startsWith('019')")
+            for key, expected in [(".", "020"), (",", "019")]:
+                page.keyboard.press(key)
+                page.wait_for_function(
+                    "n => document.querySelector('section.present output').value.startsWith(n)", arg=expected
+                )
+            page.keyboard.press("v")
+            assert video.evaluate("v => !v.paused")
+        if i == 6:
+            page.mouse.move(265, 328)
+            page.mouse.down()
+            page.mouse.move(130, 328)
+            page.mouse.up()
+            assert int(slide.locator(".wipe").get_attribute("aria-valuenow")) < 16
+    page.keyboard.press("t")
+    assert page.locator(".stage.pose").count() == 1
+    assert not errors, errors
+    context.close()
+    print(path.name, "OK")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--channel", help="指定浏览器，如 msedge 或 chrome")
+    args = parser.parse_args()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel=args.channel)
+        for source in ("index.html", "export/Show.html"):
+            check(browser, ROOT / source)
+        browser.close()

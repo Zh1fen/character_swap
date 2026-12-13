@@ -2,6 +2,12 @@
 
 上传单人照或多人照，将检测到的人物换成同一个所选角色。可以选择「跟随原图姿态」或「保留素材姿态」。页面还可查看替换人数、直接覆盖结果、人体关节和补洞区域。
 
+## 课堂展示
+
+[下载离线演示](presentation/export/Show.html) · [静态幻灯片](presentation/export/Slides.pdf) · [双人讲稿与答辩备忘](presentation/export/Talk.pdf)
+
+把单文件 HTML 保存到本机后用 Edge 或 Chrome 打开，无需启动模型或工作台。按 E 输入两位讲者的姓名，F 全屏，S 打开讲者窗口。视频支持拖动和逐帧对照。源码、素材及导出命令见 [presentation](presentation/README.md)。
+
 ## 运行
 
 开发环境使用 Python 3.11、CUDA 11.8 和 PyTorch 2.7.1。本机的项目虚拟环境已安装依赖。
