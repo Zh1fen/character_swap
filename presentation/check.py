@@ -15,7 +15,7 @@ def check(browser, path):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(path.as_uri())
     page.wait_for_function("window.Reveal && Reveal.isReady()")
-    assert page.evaluate("Reveal.getTotalSlides()") == 11
+    assert page.evaluate("Reveal.getTotalSlides()") == 12
     assert page.locator("section.cover img").count() == 1
     page.evaluate("Promise.all(Array.from(document.images, image => image.decode()))")
     for width, height in [(1024, 768), (1920, 1080), (1280, 720)]:
@@ -27,15 +27,35 @@ def check(browser, path):
     page.on("dialog", lambda dialog: dialog.accept(next(names)))
     page.keyboard.press("e")
     assert page.locator(".authors .name").all_text_contents() == ["讲解人甲", "讲解人乙"]
+    page.locator(".authors [data-person=B]").click()
+    page.wait_for_function("Reveal.getIndices().h === 6")
+    page.keyboard.press("Home")
+    page.wait_for_function("Reveal.getIndices().h === 0")
     with page.expect_popup() as popup:
         page.keyboard.press("s")
     speaker = popup.value
     speaker.locator("#forward").click()
     page.wait_for_function("Reveal.getIndices().h === 1")
-    assert "02 / 11" in speaker.locator("#number").inner_text()
+    assert "02 / 12" in speaker.locator("#number").inner_text()
+    speaker.keyboard.press("2")
+    page.wait_for_function("Reveal.getIndices().h === 6")
+    assert "讲解人乙" in speaker.locator("#number").inner_text()
+    speaker.locator("#prev").click()
+    page.wait_for_function("Reveal.getIndices().h === 5")
+    assert "下一页换人" in speaker.locator("#next").inner_text()
+    assert "讲解人乙" in speaker.locator("#next").inner_text()
     speaker.close()
+    page.keyboard.press("1")
+    page.wait_for_function("Reveal.getIndices().h === 1")
+    assert page.locator(".slides > section").evaluate_all(
+        "slides => slides.map(s => s.dataset.by).join('')"
+    ) == "AAAAAABBBBBB"
+    for role in ("A", "B"):
+        assert page.locator(f'section[data-by="{role}"]').evaluate_all(
+            "slides => slides.reduce((t,s) => t + Number(s.dataset.time), 0)"
+        ) == 200
 
-    for i in range(11):
+    for i in range(12):
         page.evaluate("i => Reveal.slide(i)", i)
         page.wait_for_timeout(370)
         slide = page.locator("section.present")
@@ -58,7 +78,7 @@ def check(browser, path):
                 )
             page.keyboard.press("v")
             assert video.evaluate("v => !v.paused")
-        if i == 6:
+        if i == 8:
             page.mouse.move(265, 328)
             page.mouse.down()
             page.mouse.move(130, 328)

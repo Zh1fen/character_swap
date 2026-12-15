@@ -268,7 +268,7 @@ body {
   text-align: right;
 }
 .reveal .demo .film {
-  margin-top: 48px;
+  margin-top: 32px;
 }
 .reveal .demo .legends {
   margin-top: 18px;
@@ -571,3 +571,37 @@ body.static {
 .static .reveal .group .reason {
   margin-top: 24px;
 }
+
+/* Part headings also identify the current speaker when names are edited. */
+.reveal .topic { margin-left: 30px; font-weight: 500; color: var(--muted); }
+.reveal .pg { margin-left: auto; }
+.authors div { cursor: pointer; }
+.authors div:hover .name, .authors div:focus-visible .name { text-decoration: underline; }
+.reveal .slides > section.chapter {
+  --surface: #2538ce;
+  background: var(--surface);
+  --muted: #edf0ff;
+}
+.reveal .chapter header { font-size: 21px; }
+.chapter-title { display: flex; align-items: baseline; gap: 38px; margin-top: 15px; }
+.reveal .chapter-title h2 {
+  margin: 0;
+  font-weight: 900;
+  font-size: 75px;
+  line-height: 1.2;
+  transform: skew(-6deg);
+}
+.reveal .chapter-title p { font-size: 26px; }
+.reveal .binding .gallery { margin-top: 32px; padding: 0; }
+.reveal .binding .gallery img { height: 440px; width: 364px; object-position: center 90%; }
+.reveal .chapter.demo .legends span:last-child { color: white; }
+.reveal .chapter.demo .legends span:nth-child(2) { color: var(--sun); }
+.reveal .result .split > div:first-child { padding-bottom: 24px; }
+.reveal .result .handoff h3 { margin-top: 32px; font-size: 26px; color: var(--blue); }
+.reveal .result .handoff p { margin-top: 8px; }
+.reveal .result .split { margin-top: 32px; }
+.reveal .team { margin-top: 37px; }
+.reveal .close .stage + p { text-align: center; }
+.reveal .close .team strong { margin-top: 46px; }
+.reveal .repair .handle { color: var(--ink); }
+.static .reveal .chapter.demo .film { margin-top: 53px; }

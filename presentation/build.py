@@ -45,21 +45,39 @@ def pdf_exports(html, channel):
         notes = page.locator(".slides > section").evaluate_all("""slides => slides.map(s => ({
             heading: s.dataset.title,
             duration: s.dataset.time + " 秒",
-            speech: s.querySelector(".notes li").textContent
+            speech: s.querySelector(".notes li").textContent,
+            cue: s.querySelector(".notes li b")?.textContent || "",
+            owner: s.dataset.by
         }))""")
         page.goto((ROOT / "guide.template.html").as_uri())
         page.evaluate("""rows => {
-            for (const field of ['heading','duration','speech']) {
+            for (const field of ['heading','duration','speech','cue']) {
                 const slots = document.querySelectorAll('[data-'+field+']');
                 if (slots.length !== rows.length) throw Error('讲稿与页数不一致');
-                for (const slot of slots) slot.textContent = rows[slot.dataset[field]-1][field];
+                for (const slot of slots) {
+                    const row = rows[Number(slot.dataset[field]) - 1];
+                    if (slot.closest("article").dataset.owner !== row.owner) throw Error('讲者不一致');
+                    slot.textContent = row[field];
+                }
             }
         }""", notes)
+        page.evaluate("async () => { await document.fonts.ready; }")
         if page.locator("article").evaluate_all(
             "pages => pages.some(p => p.lastElementChild.previousElementSibling.getBoundingClientRect().bottom > p.querySelector('footer').getBoundingClientRect().top)"
         ):
             raise ValueError("讲稿与页脚重叠")
         page.pdf(path=OUT / "Talk.pdf", print_background=True, prefer_css_page_size=True)
+
+        for owner in ("A", "B"):
+            pages = page.locator("article").evaluate_all("""(sheets, owner) =>
+                sheets.flatMap((s, i) => !s.dataset.owner || s.dataset.owner === owner ? [i+1] : [])
+            """, owner)
+            page.pdf(
+                path=OUT / f"Talk-{owner}.pdf",
+                page_ranges=",".join(map(str, pages)),
+                print_background=True,
+                prefer_css_page_size=True,
+            )
 
         # 直接排版静态页，避免 reveal.js 的打印样式把一页拆成多页。
         source = read("index.html")

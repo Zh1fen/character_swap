@@ -30,6 +30,26 @@ function names(edit = false) {
   }
   refresh();
 }
+function presenter(person) {
+  return document.querySelector('.authors [data-person="' + person + '"]').textContent;
+}
+const parts = all.filter((s) => s.classList.contains("chapter"));
+function openPart(number) {
+  const chapter = parts[number - 1];
+  if (chapter) Reveal.slide(all.indexOf(chapter));
+}
+document.querySelectorAll(".authors > div").forEach((author, i) => {
+  author.setAttribute("role", "button");
+  author.tabIndex = 0;
+  author.onclick = () => openPart(i + 1);
+  author.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      author.click();
+    }
+  };
+});
 function refresh() {
   if (!speaker || speaker.closed) return;
   const current = all[idx],
@@ -39,14 +59,21 @@ function refresh() {
     " / " +
     N(all.length) +
     "　" +
-    document.querySelector('[data-person="' + current.dataset.by + '"]').innerText +
+    presenter(current.dataset.by) +
     "　建议 " +
     current.dataset.time +
     " 秒";
   doc.getElementById("title").textContent = current.dataset.title;
   doc.getElementById("cues").innerHTML = current.querySelector(".notes").innerHTML;
-  doc.getElementById("next").textContent =
-    idx === all.length - 1 ? "已到最后一页" : "下一页　" + all[idx + 1].dataset.title;
+  const next = all[idx + 1];
+  const turn = next && next.dataset.by !== current.dataset.by;
+  const upcoming = doc.getElementById("next");
+  upcoming.textContent = !next
+    ? "已到最后一页"
+    : turn
+      ? "下一页换人　" + presenter(next.dataset.by) + " 接讲「" + next.dataset.title + "」"
+      : "下一页　" + next.dataset.title;
+  upcoming.style.color = turn ? "#ffdc52" : "";
 }
 function notes() {
   if (speaker && !speaker.closed) {
@@ -72,6 +99,7 @@ function notes() {
     start = Date.now();
   };
   d.addEventListener("keydown", (e) => {
+    if (e.key === "1" || e.key === "2") openPart(Number(e.key));
     if (["ArrowLeft", "ArrowRight", " "].includes(e.key)) {
       e.preventDefault();
       e.key === "ArrowLeft" ? Reveal.prev() : Reveal.next();
@@ -117,7 +145,13 @@ function toggle() {
 function flip() {
   document.querySelector(".stage").blur();
   const stage = all[idx].querySelector(".stage");
-  if (stage) stage.classList.toggle("pose");
+  if (stage) {
+    const showPose = stage.classList.toggle("pose");
+    stage.setAttribute("aria-pressed", String(showPose));
+    stage.nextElementSibling.textContent = showPose
+      ? "人体感知结果，10 人有可用骨架"
+      : "舞台群舞合成结果，共 11 人";
+  }
 }
 document.querySelector(".stage").onclick = flip;
 document.querySelectorAll("video").forEach((v) => (v.onclick = toggle));
@@ -140,12 +174,14 @@ document.addEventListener(
       return;
     }
     const fn = {
+      1: () => openPart(1),
+      2: () => openPart(2),
       s: notes,
       e: () => names(true),
       v: toggle,
       t: flip,
       h: () =>
-        notice("方向键翻页　F 全屏　S 讲稿　E 姓名　V 视频　逗号和句号逐帧　O 总览　[ ] 对比　T 骨架"),
+        notice("1 / 2 切换章节　F 全屏　S 讲稿　E 姓名　V 视频　逗号和句号逐帧　O 总览　[ ] 对比　T 骨架"),
     }[key];
     if (fn) {
       e.preventDefault();

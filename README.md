@@ -4,9 +4,14 @@
 
 ## 课堂展示
 
-[下载离线演示](presentation/export/Show.html) · [静态幻灯片](presentation/export/Slides.pdf) · [双人讲稿与答辩备忘](presentation/export/Talk.pdf)
+[离线演示](presentation/export/Show.html) · [静态幻灯片](presentation/export/Slides.pdf) · [双人讲稿与答辩备忘](presentation/export/Talk.pdf)
 
-把单文件 HTML 保存到本机后用 Edge 或 Chrome 打开，无需启动模型或工作台。按 E 输入两位讲者的姓名，F 全屏，S 打开讲者窗口。视频支持拖动和逐帧对照。源码、素材及导出命令见 [presentation](presentation/README.md)。
+| 技术章节 | 页码 | 建议时长 | 个人讲稿 |
+| --- | --- | --- | --- |
+| 成员 A　人体感知 | 1–6 | 3 分 20 秒 | [人体感知讲稿](presentation/export/Talk-A.pdf) |
+| 成员 B　角色合成 | 7–12 | 3 分 20 秒 | [角色合成讲稿](presentation/export/Talk-B.pdf) |
+
+把单文件 HTML 保存到本机后用 Edge 或 Chrome 打开，无需启动模型或工作台。按 E 输入姓名，F 全屏，S 打开讲者窗口，数字键 1 和 2 可直接跳到章节开头。源码、素材及导出命令见 [presentation](presentation/README.md)。
 
 ## 运行
 
