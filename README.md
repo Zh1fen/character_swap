@@ -33,7 +33,17 @@ python app.py
 
 默认地址为 `http://127.0.0.1:7861`。可用 `--host` 和 `--port` 指定地址，也可用 `--device cpu` 或 `CUDA_VISIBLE_DEVICES` 选择推理设备。初次运行模型会下载权重。
 
-人物分割优先使用 Meta 的 [SAM 3](https://huggingface.co/facebook/sam3)。在模型页面获得访问权限后，在运行服务的账户下执行 `.venv/bin/hf auth login`。也可以用 `CHARACTER_SWAP_SAM3_PATH=/path/to/sam3` 指向已有的 Transformers 权重目录。授权或本地缓存可用后，下一次请求会重新分割。官方 SAM 3 权重不可用时使用 [SAM 2.1 Hiera Tiny](https://huggingface.co/facebook/sam2.1-hiera-tiny)，网页结果会显示当前模型。
+人物分割优先使用 [SAM 3 Tracker](https://huggingface.co/facebook/sam3)，按人体检测框生成掩码。使用 Hugging Face 下载时，先在模型页面获得访问权限，再用运行服务的账户执行 `.venv/bin/hf auth login`。未指定本地目录且没有可用的 SAM 3 缓存或访问权限时，工作台使用 [SAM 2.1 Hiera Tiny](https://huggingface.co/facebook/sam2.1-hiera-tiny)。照片和视频处理完成后，网页会显示实际使用的分割模型。
+
+如果已有原版 `sam3.pt`，可在项目根目录离线导出工作台使用的模型。转换只需执行一次，目标目录必须尚不存在。脚本会核对参数名称与形状，保留原文件，跳过文本检测和视频记忆模块。它适用于 SAM 3，不支持 SAM 3.1 Multiplex。
+
+```bash
+.venv/bin/python -m scripts.convert_sam3 models/sam3.pt models/sam3-tracker
+export CHARACTER_SWAP_SAM3_PATH="$PWD/models/sam3-tracker"
+.venv/bin/python app.py
+```
+
+已有 Transformers 格式的权重时，跳过转换并将 `CHARACTER_SWAP_SAM3_PATH` 指向对应目录。通过 systemd 运行时，在服务的环境变量中设置该目录的绝对路径并重启服务。显式指定的目录若无法加载，工作台会报错。权重请保存在 Git 忽略的 `models/` 目录。
 
 页面使用原生 HTML、CSS 和 JavaScript，源文件在 `web/`。FastAPI 后端由 `app.py` 启动，推理和合成流程在 `core/workbench.py`。网页与 API 使用同一服务，通过 `/api/replace` 提交图片或示例 ID，再读取结果和诊断图。`/docs` 可查看接口。网页可以从结果标签直接下载 PNG。
 

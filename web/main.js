@@ -226,6 +226,10 @@ function filterExamples(kind) {
 byId("photos-filter").addEventListener("click", () => filterExamples("photo"));
 byId("videos-filter").addEventListener("click", () => filterExamples("video"));
 
+function segmentationLabel(segmenter) {
+  return segmenter === "sam3" ? "SAM 3 分割" : "SAM 2.1 分割";
+}
+
 async function replaceVideo(fields) {
   if (!fullVideo.checked) {
     const start = byId("video-start");
@@ -248,7 +252,7 @@ async function replaceVideo(fields) {
       result = {video: job.result};
       const scope = fullVideo.checked ? "完整视频" : "指定片段";
       const status = [`${scope}共 ${job.frames} 帧`, `${Number(job.fps.toFixed(2))} 帧/秒`,
-                      `单帧最多替换 ${job.people} 人`];
+                      `单帧最多替换 ${job.people} 人`, segmentationLabel(job.segmenter)];
       if (submission.reused === "complete") status.push("复用已生成视频");
       else if (job.reused_frames) status.push(`复用 ${job.reused_frames} 帧人体分析`);
       if (job.empty_frames) status.push(`${job.empty_frames} 帧未检出人物，保留原画面`);
@@ -296,7 +300,7 @@ async function replaceSource() {
     else fields.set("example", source.example);
     result = await request("/api/replace", { method: "POST", body: fields });
     const status = [`已替换 ${result.people} 人`];
-    status.push(result.segmenter === "sam3" ? "SAM 3 分割" : "SAM 2.1 分割");
+    status.push(segmentationLabel(result.segmenter));
     const poseModels = result.pose_estimators;
     if (fields.get("mode") === "follow" && poseModels?.["rtmw-l"]) {
       status.push(`RTMW-L 姿态 ${poseModels["rtmw-l"]}/${result.people}`);
