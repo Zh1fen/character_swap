@@ -2,6 +2,12 @@
 
 这套计算机视觉课程汇报使用 [reveal.js 5.2.1](https://github.com/hakimel/reveal.js/tree/5.2.1)，共 15 页。成员 A 讲前 8 页，成员 B 讲后 7 页，建议各用 4 分钟，另留时间回答问题。
 
+## 技术学习资料
+
+[离线交互手册](export/Study.html) · [16 页打印版](export/Study.pdf) · [数据口径和构建说明](study/README.md)
+
+成员 A 重点读第 03–07 页，成员 B 重点读第 08–11 页。第 12–16 页一起复习样片计算、工程取舍和答辩问题。
+
 ## 放映与提交
 
 - [单文件演示](export/Show.html) 已内嵌脚本、样式和视频。在 GitHub 打开文件后选择 Download raw file，保存到本机，用 Edge 或 Chrome 打开。投影电脑只需带上这一个 HTML。
