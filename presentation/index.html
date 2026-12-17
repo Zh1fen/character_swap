@@ -3,58 +3,84 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>让角色跟着人动 · 计算机视觉课程项目</title>
+<title>一张奶娃图，能演几场戏？ · 计算机视觉课程项目</title>
 <link rel="stylesheet" href="vendor/reveal.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main class="reveal"><div class="slides">
 
-<section class="cover" data-time="15" data-by="A" data-title="让角色跟着人动">
+<section class="cover" data-time="15" data-by="A" data-title="一张奶娃图，能演几场戏？">
 
 <div class="spot"><img src="media/role.png" alt="原始角色素材，右手在身前，左手抬起" class="hero"></div>
 <div class="subject">计算机视觉课程项目</div>
-<h1>让角色<br><em>跟着人动</em></h1>
-<p class="subtitle">基于人体姿态估计的二维角色迁移</p>
+<h1>一张奶娃图<br><em>能演几场戏？</em></h1>
+<p class="subtitle">不用视频生成模型，让奶娃跟着真人动起来</p>
 <div class="authors" title="点击讲者姓名可跳到相应章节"><div><span class="name" data-person="A">成员 A</span><small>01　人体感知</small></div><div><span class="name" data-person="B">成员 B</span><small>02　角色合成</small></div></div>
 
 <aside class="notes">
-<ul><li>大家好。我们只有这一张固定姿势的角色图。要让它跟着真人跳舞，我们把项目分成两部分。我先讲怎么从画面里读出人的动作，再由搭档讲怎么把动作放到角色身上。</li></ul>
+<ul><li>大家好。它叫奶娃。请记住它现在的样子，两只脚站在地上，一只手抬起来。今天无论它跳多高、转多快，我们手里都只有这一张角色图。</li></ul>
 <details><summary>资料与出处</summary><ul><li>角色来自项目素材 dot-naiwa-0204.png。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/README.md">README.md</a></li></ul></details>
 </aside>
 </section>
 
+
+<section class="story story2 night" data-time="20" data-by="A" data-title="这些表情包里的奶娃，你见过哪一个？">
+<header><span>开场　/　灵感</span><span class="pg">02　/　16</span></header>
+<h2>这些表情包里的奶娃，你见过哪一个？</h2>
+<div class="film "><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/memes.mp4" poster="media/memes.jpg" aria-label="坤舞、奶申克、奔跑摔倒、闪身步和骑车摔倒"></video></div>
+
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="284" value="1" data-rate="20" aria-label="按帧预览"><output>001 / 284</output></div></div><p class="line">如果不用视频生成模型，只给一段真人视频和一张奶娃图呢？</p>
+<aside class="notes">
+<ul><li>奶娃能跳舞，能在雨里张开双臂，甚至会骑车摔跤。用视频生成模型可以做出这类效果。我们想试试另一条路。动作已经在真人视频里了，能不能把它读出来，再让一张图照着演？</li><li><b>先让五张动图播放几秒，再指向左侧的舞蹈和雨中镜头。</b></li></ul>
+<details><summary>资料与出处</summary><ul><li>五张参考 GIF 由项目组提供，见 assets/pre。原作者和具体生成工具未核实。</li></ul></details>
+</aside>
+</section>
+
+<section class="story story3 " data-time="20" data-by="A" data-title="选两场戏，分别看动作和视角">
+<header><span>开场　/　实验设计</span><span class="pg">03　/　16</span></header>
+<h2>选两场戏，分别看动作和视角</h2>
+<div class="takes">
+<figure><img src="media/dance-input.jpg" alt="练习室里的舞者"><figcaption><b>01</b>《偶像练习生》</figcaption><p>起跳、落地、甩手，能跟上节拍吗？</p></figure>
+<figure><img src="media/rain-input.jpg" alt="安迪在雨中张开双臂"><figcaption><b>02</b>《肖申克的救赎》</figcaption><p>镜头从上往下拍，奶娃能仰起脸吗？</p></figure>
+</div><p class="line">视觉模型读出人体动作，几何算法带动奶娃。网络 GIF 只供对照。</p>
+<aside class="notes">
+<ul><li>我们挑了两个动作。先看蔡徐坤的舞蹈，起跳和落地有明确的时刻。再看安迪重获自由，难点是俯拍下的仰头。我们用预训练模型找人、分割和估姿，用几何算法控制角色，最后再修补背景。</li><li><b>先请大家猜一猜，哪场更难？</b></li></ul>
+<details><summary>资料与出处</summary><ul><li><a href="https://www.bilibili.com/video/BV1Sx411R7re/">《偶像练习生》蔡徐坤自我介绍片段</a>，<a href="https://tenor.com/view/shawshank-rain-gif-4884934164741133966">《肖申克的救赎》雨中镜头，Tenor 短剪</a></li></ul></details>
+</aside>
+</section>
+
 <section class="demo night chapter" data-time="25" data-by="A" data-title="人体感知">
-<header><span>PART 01　<span class="name" data-person="A">成员 A</span></span><span class="pg">02　/　12</span></header>
+<header><span>PART 01　<span class="name" data-person="A">成员 A</span></span><span class="pg">04　/　16</span></header>
 <div class="chapter-title"><h2>人体感知</h2><p>从真人视频里提取每个人的轮廓和动作</p></div>
 <div class="film n3"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/triptych.mp4" poster="media/triptych.jpg" aria-label="真人原片、人体轮廓与骨架、角色合成"></video></div>
 <div class="legends"><span>真人原片</span><span>人体轮廓与骨架</span><span>角色合成</span></div>
 <div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="100" value="1" data-rate="25" aria-label="按帧预览"><output>001 / 100</output></div></div>
 
 <aside class="notes">
-<ul><li>先看这四秒。左边是真人，右边是最终结果。我负责中间这一栏。注意舞者抬腿时，轮廓告诉我们哪些像素属于人，关节点告诉我们膝盖弯在哪里。为了让这两类信息在视频里连续，还要解决多人配对和关节抖动。</li><li><b>在抬腿处暂停，指出中间的轮廓和关节。</b></li></ul>
+<ul><li>先用一段现代舞拆解流程。左边是真人，右边是最终结果。我负责中间这一栏。注意舞者抬腿时，轮廓告诉我们哪些像素属于人，关节点告诉我们膝盖弯在哪里。为了让这两类信息在视频里连续，还要解决多人配对和关节抖动。</li><li><b>在抬腿处暂停，指出中间的轮廓和关节。</b></li></ul>
 <details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://www.pexels.com/video/video-of-a-man-dancing-7571381/">Antoni Shkraba，Pexels 7571381</a>，截取第 7 至 11 秒。</li><li>三栏逐帧同步。中间为 inspect_people 输出，右侧为 f8a226f 版本合成结果。</li></ul></details>
 </aside>
 </section>
 
 <section class="pose" data-time="45" data-by="A" data-title="轮廓标出人物范围，关节点决定姿势">
-<header><span>PART 01　人体感知</span><span class="topic">单帧分析</span><span class="pg">03　/　12</span></header>
+<header><span>PART 01　人体感知</span><span class="topic">单帧分析</span><span class="pg">05　/　16</span></header>
 <h2>轮廓标出人物范围，关节点决定姿势</h2>
 <div class="gallery">
 <figure><img src="media/river-original.png" alt="原始照片"><figcaption>原始照片</figcaption></figure>
-<figure><img src="media/river-person.png" alt="SAM 2 人物掩码"><figcaption>SAM 2 人物掩码</figcaption></figure>
+<figure><img src="media/river-person.png" alt="SAM 2.1 人物掩码"><figcaption>SAM 2.1 人物掩码</figcaption></figure>
 <figure><img src="media/river-pose.png" alt="RTMW-L 关节点"><figcaption>RTMW-L 关节点</figcaption></figure>
 </div>
-<p class="reason">Faster R-CNN 先框出人物，SAM 2 分出轮廓，RTMW-L 估计 133 个关键点。再用掩码检查关节归属。</p>
+<p class="reason">Faster R-CNN 先框出人物，SAM 2.1 分出轮廓，RTMW-L 估计 133 个关键点。再用掩码检查关节归属。</p>
 
 <aside class="notes">
-<ul><li>看这张单脚站立的照片。Faster R-CNN 先给出候选框。框里还有树和石头，所以要用 SAM 2 得到中间的白色人体掩码。另一边，RTMW-L 从人物裁剪图估计 133 个全身关键点。我们用掩码检查关节点是否属于这个人，再选出肩、髋和脚踝等位置。看右图，抬起的脚在另一条腿旁边。我们还要结合脚踝和鞋底的位置，找出真正踩在石头上的那只脚。</li><li><b>指向右图的支撑脚和抬起的脚。</b></li></ul>
+<ul><li>看这张单脚站立的照片。Faster R-CNN 先给出候选框。框里还有树和石头，这组早期样片用 SAM 2.1 得到白色掩码，最后两场戏用的是 SAM 3 Tracker。另一边，RTMW-L 从人物裁剪图估计 133 个全身关键点。我们用掩码检查关节点是否属于这个人，再选出肩、髋和脚踝等位置。看右图，抬起的脚在另一条腿旁边。我们还要结合脚踝和鞋底的位置，找出真正踩在石头上的那只脚。</li><li><b>指向右图的支撑脚和抬起的脚。</b></li></ul>
 <details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Woman_yoga_pose.jpg">BodyBendYoga / Nappy.co，Woman yoga pose</a>，CC0 1.0。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/people.py">core/people.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/wholebody.py">core/wholebody.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/workbench.py">core/workbench.py</a></li></ul></details>
 </aside>
 </section>
 
 <section class="group night" data-time="35" data-by="A" data-title="舞者靠近时，怎样跟住同一个人？">
-<header><span>PART 01　人体感知</span><span class="topic">多人跟踪</span><span class="pg">04　/　12</span></header>
+<header><span>PART 01　人体感知</span><span class="topic">多人跟踪</span><span class="pg">06　/　16</span></header>
 <h2>舞者靠近时，怎样跟住同一个人？</h2>
 <div class="film n2"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/group-pose.mp4" poster="media/group-pose.jpg" aria-label="查尔斯顿原片、逐人分割与骨架估计"></video></div>
 <div class="legends"><span>查尔斯顿原片</span><span>逐人分割与骨架估计</span></div>
@@ -68,7 +94,7 @@
 </section>
 
 <section class="shoes" data-time="45" data-by="A" data-title="怎样减少鞋尖方向的反复跳变？">
-<header><span>PART 01　人体感知</span><span class="topic">稳定性实验</span><span class="pg">05　/　12</span></header>
+<header><span>PART 01　人体感知</span><span class="topic">稳定性实验</span><span class="pg">07　/　16</span></header>
 <h2>怎样减少鞋尖方向的反复跳变？</h2>
 <p class="sub">固定同一段 75 帧开合跳。连续接地时，结合最多 5 帧的中位数与当前帧判断鞋尖朝向。</p>
 <div class="film n2"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/shoes.mp4" poster="media/shoes.jpg" aria-label="逐帧判断、连续接地时参考相邻帧"></video></div>
@@ -84,7 +110,7 @@
 </section>
 
 <section class="result" data-time="35" data-by="A" data-title="331 帧中有 632 条人物记录，629 条带有姿态">
-<header><span>PART 01　人体感知</span><span class="topic">感知结果与交接</span><span class="pg">06　/　12</span></header>
+<header><span>PART 01　人体感知</span><span class="topic">感知结果与交接</span><span class="pg">08　/　16</span></header>
 <h2>331 帧中有 632 条人物记录，629 条带有姿态</h2>
 <div class="split"><div><table>
 <thead><tr><th>片段</th><th>帧数</th><th>人物记录</th><th>有姿态的记录</th></tr></thead>
@@ -107,7 +133,7 @@
 </section>
 
 <section class="binding night chapter" data-time="35" data-by="B" data-title="角色合成">
-<header><span>PART 02　<span class="name" data-person="B">成员 B</span></span><span class="pg">07　/　12</span></header>
+<header><span>PART 02　<span class="name" data-person="B">成员 B</span></span><span class="pg">09　/　16</span></header>
 <div class="chapter-title"><h2>角色合成</h2><p>用同一张人物照片，对比两种角色摆放方式</p></div>
 <div class="gallery">
 <figure><img src="media/river-pose.png" alt="感知模块输出的骨架"><figcaption>感知模块输出的骨架</figcaption></figure>
@@ -115,13 +141,13 @@
 <figure><img src="media/river-result.png" alt="让角色跟随骨架"><figcaption>让角色跟随骨架</figcaption></figure>
 </div>
 <aside class="notes">
-<ul><li>我负责角色合成。我们回到刚才的单脚站立照。左图是搭档传来的骨架。中图只按原姿势缩放摆放角色，所以小黄人两脚都在地上。右图用肩和髋确定躯干方向，再把膝盖、脚踝和手腕对齐到目标骨架。现在它能单脚支撑，双手也合到了一起。接下来，看弯曲的膝盖是怎么画出来的。</li><li><b>从本页开始接讲。对照中图和右图的脚底与手掌。</b></li></ul>
+<ul><li>我负责角色合成。我们回到刚才的单脚站立照。左图是搭档传来的骨架。中图只按原姿势缩放摆放角色，所以奶娃两脚都在地上。右图用肩和髋确定躯干方向，再把膝盖、脚踝和手腕对齐到目标骨架。现在它能单脚支撑，双手也合到了一起。接下来，看弯曲的膝盖是怎么画出来的。</li><li><b>从本页开始接讲。对照中图和右图的脚底与手掌。</b></li></ul>
 <details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Woman_yoga_pose.jpg">BodyBendYoga / Nappy.co，Woman yoga pose</a>，CC0 1.0。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/people.py">core/people.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/articulation.py">core/articulation.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/workbench.py">core/workbench.py</a></li></ul></details>
 </aside>
 </section>
 
 <section class="rig" data-time="45" data-by="B" data-title="让一张贴图沿着手肘和膝盖弯曲">
-<header><span>PART 02　角色合成</span><span class="topic">四肢变形</span><span class="pg">08　/　12</span></header>
+<header><span>PART 02　角色合成</span><span class="topic">四肢变形</span><span class="pg">10　/　16</span></header>
 <h2>让一张贴图沿着手肘和膝盖弯曲</h2>
 <div class="split"><div class="film n2"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/bending.mp4" poster="media/bending.jpg" aria-label="四肢网格、合成结果"></video></div>
 <div class="legends"><span>四肢网格</span><span>合成结果</span></div>
@@ -136,7 +162,7 @@
 </section>
 
 <section class="repair night" data-time="40" data-by="B" data-title="角色没盖住的裤腿，怎么消掉？">
-<header><span>PART 02　角色合成</span><span class="topic">背景修复</span><span class="pg">09　/　12</span></header>
+<header><span>PART 02　角色合成</span><span class="topic">背景修复</span><span class="pg">11　/　16</span></header>
 <h2>角色没盖住的裤腿，怎么消掉？</h2>
 <div class="split"><div><div class="wipe" tabindex="0" role="slider" aria-label="直接覆盖与背景修复对比" aria-valuemin="0" aria-valuemax="100" aria-valuenow="36">
 <img src="media/parkour-result.png" alt="修复后"><img src="media/parkour-direct.png" alt="直接覆盖" class="raw"><div class="handle"></div></div>
@@ -151,7 +177,7 @@
 </section>
 
 <section class="light" data-time="30" data-by="B" data-title="让角色站稳在树荫下">
-<header><span>PART 02　角色合成</span><span class="topic">环境光与阴影</span><span class="pg">10　/　12</span></header>
+<header><span>PART 02　角色合成</span><span class="topic">环境光与阴影</span><span class="pg">12　/　16</span></header>
 <h2>让角色站稳在树荫下</h2>
 <div class="split"><div class="duo"><figure><img src="media/yellow4-river-tree.png" alt="原贴图亮度"><figcaption>原贴图亮度</figcaption></figure><figure><img src="media/river-result.png" alt="环境光与接触阴影"><figcaption>环境光与接触阴影</figcaption></figure></div>
 <div class="copy"><h3>让高光随环境变化</h3><p>排除人物后，从背景估计亮度、色偏和侧光方向。视频里平滑相邻帧的测光值。</p>
@@ -164,7 +190,7 @@
 </section>
 
 <section class="turn night" data-time="25" data-by="B" data-title="为什么放弃了连续转头？">
-<header><span>PART 02　角色合成</span><span class="topic">方案取舍</span><span class="pg">11　/　12</span></header>
+<header><span>PART 02　角色合成</span><span class="topic">方案取舍</span><span class="pg">13　/　16</span></header>
 <h2>为什么放弃了连续转头？</h2>
 <div class="split"><div class="duo"><figure><img src="media/yawfinal.jpg" alt="连续转头试验"><figcaption>连续转头试验</figcaption></figure><figure><img src="media/yellow4.jpg" alt="保留原贴图"><figcaption>保留原贴图</figcaption></figure></div>
 <div class="copy"><h3>同一帧，两张脸</h3><p>从一张侧脸推算正面时，眼睛的间距变了，嘴也变短了。</p>
@@ -177,19 +203,43 @@
 </section>
 
 <section class="close night" data-time="25" data-by="B" data-title="多人合成时，缺少关节点怎么办？">
-<header><span>PART 02　角色合成</span><span class="topic">多人合成与总结</span><span class="pg">12　/　12</span></header>
+<header><span>PART 02　角色合成</span><span class="topic">多人合成</span><span class="pg">14　/　16</span></header>
 <h2>多人合成时，缺少关节点怎么办？</h2>
 <div class="team">
 <div class="copy"><h3>有可靠的姿态</h3><p>按骨架让角色弯曲四肢。右图中有 10 人可以跟随原动作。</p>
 <h3>关节点不足</h3><p>剩下 1 人保留素材姿势，按检测框缩放，并根据脚底位置摆放。</p>
-<strong>欢迎提问</strong></div>
+<strong>按 T 查看骨架</strong></div>
 <div><button class="stage" aria-pressed="false" aria-label="切换骨架与合成画面" title="切换骨架与合成画面">
 <img src="media/stage-pose.png" alt="舞台照片的骨架预览"><img src="media/stage-result.png" alt="舞台照片的合成结果"></button>
 <p>舞台群舞合成结果，共 11 人</p></div></div>
 
 <aside class="notes">
-<ul><li>把两个模块接起来看这张舞台照。感知模块找到了 11 人，有 10 人的姿态可以驱动角色。剩下一人缺少可靠关节，我们让角色保持素材姿势，按人物位置摆放。这也是项目目前的局限，下一步需要重点测试遮挡和转身。谢谢大家，欢迎提问。</li><li><b>按 T 切换舞台骨架和合成结果，结束时切回合成图。</b></li></ul>
+<ul><li>把两个模块接起来看这张舞台照。感知模块找到了 11 人，有 10 人的姿态可以驱动角色。剩下一人缺少可靠关节，我们让角色保持素材姿势，按人物位置摆放。那开头的两段名场面，奶娃演得怎样？</li><li><b>按 T 切换舞台骨架和合成结果，结束时切回合成图。</b></li></ul>
 <details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:CompetitiveDanceGroup.jpg">Jim Lamberson (Lambtron)，CompetitiveDanceGroup</a>，公有领域。</li><li>舞台照片运行记录，people 为 11，fallback 为 1。分工沿用项目 README 中的课程项目分工计划。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/README.md">README.md</a></li></ul></details>
+</aside>
+</section>
+
+<section class="story story15 " data-time="20" data-by="B" data-title="真人跳起来了，奶娃的脚为什么还贴着地？">
+<header><span>实测　/　坤舞　·　SAM 3 Tracker</span><span class="pg">15　/　16</span></header>
+<h2>真人跳起来了，奶娃的脚为什么还贴着地？</h2>
+<div class="film n3"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/dance.mp4" poster="media/dance.jpg" aria-label="练习室舞蹈三栏对照"></video></div>
+<div class="legends"><span>真人原片</span><span>网络 GIF 参考</span><span>我们的奶娃</span></div>
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="355" value="1" data-rate="25" aria-label="按帧预览"><output>001 / 355</output></div></div><p class="line">第 245 帧，屈膝跟上了，腾空感却丢了。左右同步，中间为近似对齐的参考。</p>
+<aside class="notes">
+<ul><li>回到开头的舞蹈。左边是真人，右边是我们的输出，中间是网络参考。看第二次起跳，真人双脚离地，奶娃也弯了膝盖，脚却还像踩在地上。我们能传递关节的角度，却没有单独估计腾空高度。下一步可以把支撑脚和腾空状态分开处理。</li><li><b>按 V 暂停，拖到第 245 帧附近，比较左右两栏的脚。</b></li></ul>
+<details><summary>资料与出处</summary><ul><li><a href="https://www.bilibili.com/video/BV1Sx411R7re/">《偶像练习生》蔡徐坤自我介绍片段</a>，从 24.4 秒截取 14.2 秒。参考为坤舞.gif。项目输出使用 SAM 3 Tracker，共 355 帧。</li></ul></details>
+</aside>
+</section>
+
+<section class="story story16 night" data-time="20" data-by="B" data-title="双臂张开了，脸却没能仰起来">
+<header><span>实测　/　奶申克的救赎　·　SAM 3 Tracker</span><span class="pg">16　/　16</span></header>
+<h2>双臂张开了，脸却没能仰起来</h2>
+<div class="film n3"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/rain.mp4" poster="media/rain.jpg" aria-label="安迪雨中张臂三栏对照"></video></div>
+<div class="legends"><span>原片 · ¼ 速</span><span>参考 GIF · 原速</span><span>项目输出 · ¼ 速</span></div>
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="48" value="1" data-rate="10" aria-label="按帧预览"><output>001 / 48</output></div></div><p class="line">一张图能跟着骨架动。要让奶娃抬头看雨，还缺一个仰头的视角。</p>
+<aside class="notes">
+<ul><li>最后看安迪。左右是同一段慢放，中间是奶申克。奶娃的手臂跟着展开了，可原图没有仰头时的脸和张开的嘴。二维变形能搬动已有的像素，很难画出没见过的角度。下一步我们想给奶娃多画几个视角。谢谢大家。</li><li><b>左右为 12 帧短剪，四倍慢放。中间 GIF 独立播放，只做视觉参考。</b></li></ul>
+<details><summary>资料与出处</summary><ul><li><a href="https://tenor.com/view/shawshank-rain-gif-4884934164741133966">《肖申克的救赎》雨中镜头，Tenor 短剪</a>，1.2 秒。中间为奶申克.gif，右侧为 SAM 3 Tracker 版本实测。</li></ul></details>
 </aside>
 </section>
 </div></main>

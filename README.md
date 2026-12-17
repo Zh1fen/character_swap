@@ -8,8 +8,8 @@
 
 | 技术章节 | 页码 | 建议时长 | 个人讲稿 |
 | --- | --- | --- | --- |
-| 成员 A　人体感知 | 1–6 | 3 分 20 秒 | [人体感知讲稿](presentation/export/Talk-A.pdf) |
-| 成员 B　角色合成 | 7–12 | 3 分 20 秒 | [角色合成讲稿](presentation/export/Talk-B.pdf) |
+| 成员 A　人体感知 | 1–8 | 4 分钟 | [人体感知讲稿](presentation/export/Talk-A.pdf) |
+| 成员 B　角色合成 | 9–16 | 4 分钟 | [角色合成讲稿](presentation/export/Talk-B.pdf) |
 
 把单文件 HTML 保存到本机后用 Edge 或 Chrome 打开，无需启动模型或工作台。按 E 输入姓名，F 全屏，S 打开讲者窗口，数字键 1 和 2 可直接跳到章节开头。源码、素材及导出命令见 [presentation](presentation/README.md)。
 

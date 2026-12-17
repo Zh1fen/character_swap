@@ -605,3 +605,17 @@ body.static {
 .reveal .close .team strong { margin-top: 46px; }
 .reveal .repair .handle { color: var(--ink); }
 .static .reveal .chapter.demo .film { margin-top: 53px; }
+
+.reveal .cover h1 {font-size:104px;line-height:1.14;margin-top:99px}
+.reveal .cover .subtitle {font-size:24px}
+.reveal .story h2 {margin:16px 0 24px}
+.reveal .story .line {text-align:center;font-size:25px;font-weight:650;color:var(--accent);margin-top:23px}
+.takes {display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.reveal .takes figcaption {text-align:left;font-size:28px;margin:18px 0 7px}
+.takes b {color:var(--blue);margin-right:12px}
+.reveal .story3 .line {border-top:1px solid var(--rule);padding-top:17px;margin-top:22px}
+.reveal .story15 .film {margin-top:44px}
+.reveal .story15 .line {margin-top:36px}
+.reveal .story16 .line {margin-top:10px}
+.reveal .story16 .scrub {margin-top:5px}
+.reveal .story16 .legends {margin-top:7px}
