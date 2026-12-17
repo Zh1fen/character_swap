@@ -46,7 +46,7 @@
 </div><p class="line">视觉模型读出人体动作，几何算法带动奶娃。网络 GIF 只供对照。</p>
 <aside class="notes">
 <ul><li>我们挑了两个动作。先看蔡徐坤的舞蹈，起跳和落地有明确的时刻。再看安迪重获自由，难点是俯拍下的仰头。我们用预训练模型找人、分割和估姿，用几何算法控制角色，最后再修补背景。</li><li><b>先请大家猜一猜，哪场更难？</b></li></ul>
-<details><summary>资料与出处</summary><ul><li><a href="https://www.bilibili.com/video/BV1Sx411R7re/">《偶像练习生》蔡徐坤自我介绍片段</a>，<a href="https://tenor.com/view/shawshank-rain-gif-4884934164741133966">《肖申克的救赎》雨中镜头，Tenor 短剪</a></li></ul></details>
+<details><summary>资料与出处</summary><ul><li><a href="https://www.bilibili.com/video/BV1Sx411R7re/">《偶像练习生》蔡徐坤自我介绍片段</a>，<a href="https://www.bilibili.com/video/BV1LWrdYFEL7/">《肖申克的救赎》雨中重获自由片段</a></li></ul></details>
 </aside>
 </section>
 
@@ -74,7 +74,7 @@
 <p class="reason">Faster R-CNN 先框出人物，SAM 2.1 分出轮廓，RTMW-L 估计 133 个关键点。再用掩码检查关节归属。</p>
 
 <aside class="notes">
-<ul><li>看这张单脚站立的照片。Faster R-CNN 先给出候选框。框里还有树和石头，这组早期样片用 SAM 2.1 得到白色掩码，最后两场戏用的是 SAM 3 Tracker。另一边，RTMW-L 从人物裁剪图估计 133 个全身关键点。我们用掩码检查关节点是否属于这个人，再选出肩、髋和脚踝等位置。看右图，抬起的脚在另一条腿旁边。我们还要结合脚踝和鞋底的位置，找出真正踩在石头上的那只脚。</li><li><b>指向右图的支撑脚和抬起的脚。</b></li></ul>
+<ul><li>看这张单脚站立的照片。Faster R-CNN 先给出候选框。框里还有树和石头，这组早期样片用 SAM 2.1 得到白色掩码，最后的舞蹈用 SAM 3 Tracker，雨中镜头另加了手工标注。另一边，RTMW-L 从人物裁剪图估计 133 个全身关键点。我们用掩码检查关节点是否属于这个人，再选出肩、髋和脚踝等位置。看右图，抬起的脚在另一条腿旁边。我们还要结合脚踝和鞋底的位置，找出真正踩在石头上的那只脚。</li><li><b>指向右图的支撑脚和抬起的脚。</b></li></ul>
 <details><summary>资料与出处</summary><ul><li><a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Woman_yoga_pose.jpg">BodyBendYoga / Nappy.co，Woman yoga pose</a>，CC0 1.0。</li><li><a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/people.py">core/people.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/wholebody.py">core/wholebody.py</a>，<a target="_blank" rel="noopener" href="https://github.com/Zh1fen/character_swap/blob/f8a226f/core/workbench.py">core/workbench.py</a></li></ul></details>
 </aside>
 </section>
@@ -219,27 +219,27 @@
 </aside>
 </section>
 
-<section class="story story15 " data-time="20" data-by="B" data-title="真人跳起来了，奶娃的脚为什么还贴着地？">
+<section class="story story15 " data-time="20" data-by="B" data-title="起跳时，奶娃的脚也要离开地面">
 <header><span>实测　/　坤舞　·　SAM 3 Tracker</span><span class="pg">15　/　16</span></header>
-<h2>真人跳起来了，奶娃的脚为什么还贴着地？</h2>
-<div class="film n3"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/dance.mp4" poster="media/dance.jpg" aria-label="练习室舞蹈三栏对照"></video></div>
-<div class="legends"><span>真人原片</span><span>网络 GIF 参考</span><span>我们的奶娃</span></div>
-<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="355" value="1" data-rate="25" aria-label="按帧预览"><output>001 / 355</output></div></div><p class="line">第 245 帧，屈膝跟上了，腾空感却丢了。左右同步，中间为近似对齐的参考。</p>
+<h2>起跳时，奶娃的脚也要离开地面</h2>
+<div class="film n2"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/dance.mp4" poster="media/dance.jpg" aria-label="练习室舞蹈原片和项目输出"></video></div>
+<div class="legends"><span>真人原片</span><span>我们的奶娃</span></div>
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="355" value="1" data-rate="25" aria-label="按帧预览"><output>001 / 355</output></div></div><p class="line">脚离地时，解除脚底约束，让影子留在地上。</p>
 <aside class="notes">
-<ul><li>回到开头的舞蹈。左边是真人，右边是我们的输出，中间是网络参考。看第二次起跳，真人双脚离地，奶娃也弯了膝盖，脚却还像踩在地上。我们能传递关节的角度，却没有单独估计腾空高度。下一步可以把支撑脚和腾空状态分开处理。</li><li><b>按 V 暂停，拖到第 245 帧附近，比较左右两栏的脚。</b></li></ul>
-<details><summary>资料与出处</summary><ul><li><a href="https://www.bilibili.com/video/BV1Sx411R7re/">《偶像练习生》蔡徐坤自我介绍片段</a>，从 24.4 秒截取 14.2 秒。参考为坤舞.gif。项目输出使用 SAM 3 Tracker，共 355 帧。</li></ul></details>
+<ul><li>回到开头的舞蹈。请看第一次起跳，奶娃的膝盖弯起来了，脚和影子之间也有了空隙。我们用轮廓下沿估计离地距离，腾空时取消脚底约束。镜头切到近景，脚踝出了画面，就从膝盖向画外延伸，避免整条腿突然消失。</li><li><b>按 V 暂停，拖到第 119 帧看奶娃的脚和地上的影子。</b></li></ul>
+<details><summary>资料与出处</summary><ul><li><a href="https://www.bilibili.com/video/BV1Sx411R7re/">《偶像练习生》蔡徐坤自我介绍片段</a>，从 24.4 秒截取 14.2 秒。项目输出使用 SAM 3 Tracker，共 355 帧。</li></ul></details>
 </aside>
 </section>
 
-<section class="story story16 night" data-time="20" data-by="B" data-title="双臂张开了，脸却没能仰起来">
-<header><span>实测　/　奶申克的救赎　·　SAM 3 Tracker</span><span class="pg">16　/　16</span></header>
-<h2>双臂张开了，脸却没能仰起来</h2>
-<div class="film n3"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/rain.mp4" poster="media/rain.jpg" aria-label="安迪雨中张臂三栏对照"></video></div>
-<div class="legends"><span>原片 · ¼ 速</span><span>参考 GIF · 原速</span><span>项目输出 · ¼ 速</span></div>
-<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="48" value="1" data-rate="10" aria-label="按帧预览"><output>001 / 48</output></div></div><p class="line">一张图能跟着骨架动。要让奶娃抬头看雨，还缺一个仰头的视角。</p>
+<section class="story story16 night" data-time="20" data-by="B" data-title="镜头越拉越远，奶娃能跟上吗？">
+<header><span>实测　/　奶申克的救赎　·　关键帧辅助</span><span class="pg">16　/　16</span></header>
+<h2>镜头越拉越远，奶娃能跟上吗？</h2>
+<div class="film n2"><div class="frame"><video data-autoplay muted loop playsinline preload="metadata" src="media/rain.mp4" poster="media/rain.jpg" aria-label="安迪雨中张臂原片和项目输出"></video></div>
+<div class="legends"><span>电影原片</span><span>我们的奶娃</span></div>
+<div class="scrub"><button type="button" aria-label="播放或暂停视频">Ⅱ</button><input type="range" min="1" max="273" value="1" data-rate="30" aria-label="按帧预览"><output>001 / 273</output></div></div><p class="line">骨架能带动双臂，雨光能跟着闪电变。仰头的表情仍需要新的素材。</p>
 <aside class="notes">
-<ul><li>最后看安迪。左右是同一段慢放，中间是奶申克。奶娃的手臂跟着展开了，可原图没有仰头时的脸和张开的嘴。二维变形能搬动已有的像素，很难画出没见过的角度。下一步我们想给奶娃多画几个视角。谢谢大家。</li><li><b>左右为 12 帧短剪，四倍慢放。中间 GIF 独立播放，只做视觉参考。</b></li></ul>
-<details><summary>资料与出处</summary><ul><li><a href="https://tenor.com/view/shawshank-rain-gif-4884934164741133966">《肖申克的救赎》雨中镜头，Tenor 短剪</a>，1.2 秒。中间为奶申克.gif，右侧为 SAM 3 Tracker 版本实测。</li></ul></details>
+<ul><li>最后看安迪。闪电一过，自动分割容易把人和雨幕混在一起。我们在 12 帧上标出脸、肩和手腕，在中间帧插值，再用原片的雨幕和亮度合成。奶娃跟着镜头变小了，却没有安迪仰头大笑的表情。这就是一张图能做到的边界。谢谢大家。</li><li><b>原速播放，有闪电明暗变化。说明本例有人工辅助。</b></li></ul>
+<details><summary>资料与出处</summary><ul><li><a href="https://www.bilibili.com/video/BV1LWrdYFEL7/">《肖申克的救赎》雨中重获自由片段</a>，从第 2420 帧起，273 帧，30 fps。使用手工标注的关键帧和项目角色渲染器。</li></ul></details>
 </aside>
 </section>
 </div></main>

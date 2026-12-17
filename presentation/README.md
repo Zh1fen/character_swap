@@ -50,12 +50,19 @@ python check.py --channel msedge
 
 ## 两场戏的对照
 
-第 2 页把项目组提供的五张 GIF 合成无声拼贴，短片循环。参考作品的原始生成流程未知。第 3 页提出问题，第 15、16 页回看实测。左右栏逐帧对应，参考 GIF 不参与推理。对照展示动作和视角的局限，不能用来给生成模型排名。
+第 2 页把项目组提供的五张 GIF 合成无声拼贴，短片循环。参考作品的原始生成流程未知。第 3 页提出问题，第 15、16 页回看实测。原片和输出并排、同帧、原速播放。五张参考 GIF 仅在开场展示。
 
-两段均使用版本 01287bb 的 core.video.replace_video、SAM 3 Tracker、跟随姿态与 LaMa，角色 dot-naiwa-0204.png。没有调用视频生成模型。播放前可按 E 设置姓名，按 S 查看逐页提示。
+两段由 `scripts.render_showcase` 离线渲染，使用项目的奶娃素材 dot-naiwa-0204.png。两个镜头各自有专用处理，工作台的通用流程保持不变。
 
-- [练习室舞蹈](https://www.bilibili.com/video/BV1Sx411R7re/) 从 24.4 秒开始，1280×720 居中裁至 960×720，25 fps 共 355 帧。坤舞.gif 延迟约 0.52 秒，以起跳动作粗对齐。可暂停在第 245 帧看脚底。
-- [雨中张臂](https://tenor.com/view/shawshank-rain-gif-4884934164741133966) 使用 228×228 的同镜头短剪，放大到 576×576 输入。原片及输出均为 10 fps、12 帧，逐帧重复四次做慢放。中间的奶申克.gif 按原速播放。原片开头有明暗变化。
+- [练习室舞蹈](https://www.bilibili.com/video/BV1Sx411R7re/) 从 24.4 秒开始，1280×720 居中裁至 960×720，25 fps 共 355 帧。SAM 3 Tracker 分割后，补全出画脚踝，按全片掩码下沿估计地面，腾空时取消贴地。固定背景用跨帧采样和无人的局部区域拼合。第 119 帧可看第一次起跳。
+- [雨中张臂](https://www.bilibili.com/video/BV1LWrdYFEL7/) 从第 2420 帧开始计数（首帧记为 0），30 fps 共 273 帧，9.1 秒。保留闪电明暗变化。此例用 12 个手工关键帧标出肩中心、脸、双腕和躯干长度，插值得到中间位置，根据俯拍透视近似布置腿部，采样雨幕修补并调整明暗。没有逐帧自动估计姿态。
+
+复现时在仓库根目录执行以下命令。传入上述版本的本地视频，舞蹈输入为完整节目片段，雨中输入为 1280×692 的电影剪辑。使用工作台已有的模型配置和角色文件。
+
+```bash
+.venv/bin/python -m scripts.render_showcase dance /path/to/dance.mp4 outputs/dance.mp4
+.venv/bin/python -m scripts.render_showcase rain /path/to/rain.mp4 outputs/rain.mp4
+```
 
 ## 早期样片和实验口径
 

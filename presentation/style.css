@@ -614,8 +614,7 @@ body.static {
 .reveal .takes figcaption {text-align:left;font-size:28px;margin:18px 0 7px}
 .takes b {color:var(--blue);margin-right:12px}
 .reveal .story3 .line {border-top:1px solid var(--rule);padding-top:17px;margin-top:22px}
-.reveal .story15 .film {margin-top:44px}
-.reveal .story15 .line {margin-top:36px}
-.reveal .story16 .line {margin-top:10px}
-.reveal .story16 .scrub {margin-top:5px}
-.reveal .story16 .legends {margin-top:7px}
+.reveal :is(.story15,.story16) .film {width:1088px;margin:0 auto}
+.reveal :is(.story15,.story16) .legends {margin-top:7px}
+.reveal :is(.story15,.story16) .scrub {margin-top:5px}
+.reveal :is(.story15,.story16) .line {margin-top:10px;font-size:23px}
