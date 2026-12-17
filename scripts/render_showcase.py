@@ -1,4 +1,4 @@
-"""为课堂演示的两个指定镜头离线合成双栏对照。画幅与标注对应原始剪辑。"""
+"""为课堂演示的指定镜头离线合成双栏对照。画幅与标注对应原始剪辑。"""
 
 import argparse
 from dataclasses import replace
@@ -35,20 +35,36 @@ def complete(people):
     return [g[0] for g in _stabilize_frames(result)]
 
 
-def dance(frames, people, device):
+def dance(frames, people, device, *, step=False):
     poses = complete(people)
     mask = np.stack(
         [cv2.dilate(np.uint8(p.removal), np.ones((17, 17), np.uint8)) for p in people]
     )
     plate = _background(frames[::4], mask[::4].astype(bool))
-    plate[:135, 500:] = frames[0][:135, 500:]
-    plate[350:] = frames[120][350:]
+    if not step:
+        plate[:135, 500:] = frames[0][:135, 500:]
+        plate[350:] = frames[120][350:]
     draw = role_renderer("dot-naiwa-0204.png", device, follow=True)
     light = measure(plate, np.zeros(plate.shape[:2]))
     bottoms = np.array([np.where(p.mask)[0].max() for p in people])
     floor = np.percentile(bottoms, 90)
     for i, (frame, p) in enumerate(zip(frames, poses, strict=True)):
         target = p.pose
+        if step:
+            # 奶娃身长腿短，保持双脚不动，把髋关节下移，肩和手只跟随一部分。
+            points = {}
+            for name, point in target.xy.items():
+                joint = name.split("_")[-1]
+                dy = {
+                    "hip": 0.32,
+                    "knee": 0.14,
+                    "ankle": 0,
+                    "heel": 0,
+                    "toe": 0,
+                    "contact": 0,
+                }.get(joint, 0.14)
+                points[name] = point + np.array([0.0, dy * target.torso])
+            target = replace(target, xy=points)
         xy = target.xy.copy()
         # 腾空时取消贴地约束和脚边阴影，按掩码底部估计离地距离。
         height = max(0, floor - np.median(bottoms[max(0, i - 1) : i + 2]))
@@ -75,6 +91,20 @@ def dance(frames, people, device):
         )
         bg = plate * (1 - cv2.GaussianBlur(shadow, (45, 21), 10)[:, :, None])
         a = layer[:, :, 3:] / 255.0
+        if step:
+            # 以支撑脚为轴，把角色的倒影衰减到画面下沿。
+            base = min(round(bottoms[i]), frame.shape[0] - 1)
+            depth = min(frame.shape[0] - base, base)
+            reflection = cv2.GaussianBlur(layer[base - depth : base][::-1], (9, 5), 2)
+            weight = (
+                0.27
+                * reflection[:, :, 3:]
+                / 255
+                * np.exp(-np.arange(depth)[:, None, None] / 32)
+            )
+            bg[base : base + depth] = (1 - weight) * bg[
+                base : base + depth
+            ] + weight * reflection[:, :, :3]
         yield np.hstack([frame, np.uint8(a * layer[:, :, :3] + (1 - a) * bg)])
 
 
@@ -205,7 +235,15 @@ def make_comparison(scene, source, output, device):
     ffmpeg = get_ffmpeg_exe()
     with TemporaryDirectory(dir=output.parent) as tmp:
         result = Path(tmp) / "comparison.mp4"
-        if scene == "dance":
+        if scene == "step":
+            frames = list(
+                decode(
+                    source, 82 / 30, 96 / 30, crop=(80, 110, 800, 600), long_side=640
+                )
+            )
+            if len(frames) != 96:
+                raise ValueError("需要完整的 30 fps 闪身步教学片段")
+        elif scene == "dance":
             cut = Path(tmp) / "cut.mp4"
             encode(
                 cut,
@@ -216,6 +254,7 @@ def make_comparison(scene, source, output, device):
             frames = list(decode(cut, 0, None, long_side=640))
             if len(frames) != 355 or frames[0].shape != (480, 640, 3):
                 raise ValueError("需要 25 fps 的 1280×720 练习室原片")
+        if scene in ("dance", "step"):
             people = []
             for group in video_people(frames, device, segmentation_backend()):
                 if len(group) != 1:
@@ -223,7 +262,12 @@ def make_comparison(scene, source, output, device):
                         f"第 {len(people) + 1} 帧没有检测到唯一舞者，请核对模型与原片"
                     )
                 people.append(group[0])
-            encode(result, dance(frames, people, device), 25, ffmpeg)
+            encode(
+                result,
+                dance(frames, people, device, step=scene == "step"),
+                30 if scene == "step" else 25,
+                ffmpeg,
+            )
         else:
             draw = role_renderer("dot-naiwa-0204.png", "cpu", follow=True)
             frames = list(
@@ -247,7 +291,7 @@ def make_comparison(scene, source, output, device):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scene", choices=["dance", "rain"])
+    parser.add_argument("scene", choices=["dance", "step", "rain"])
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--device", default="cuda")

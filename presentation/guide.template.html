@@ -30,21 +30,19 @@
 <h2><span data-duration="12"></span>12　<span class="auto" data-heading="12"></span></h2>
 <p data-speech="12"></p><p class="cue" data-cue="12"></p>
 <footer><span>一张奶娃图，能演几场戏？</span><span>成员 B　1 / 2</span></footer></article>
-<article data-owner="B"><header><span>角色合成</span><span>成员 B　合计 4 分钟</span></header><h1>用两场戏检验合成效果</h1>
+<article data-owner="B"><header><span>角色合成</span><span>成员 B　合计 4 分钟</span></header><h1>从多人合成到两段舞蹈对照</h1>
 <h2><span data-duration="13"></span>13　<span class="auto" data-heading="13"></span></h2>
 <p data-speech="13"></p><p class="cue" data-cue="13"></p>
 <h2><span data-duration="14"></span>14　<span class="auto" data-heading="14"></span></h2>
 <p data-speech="14"></p><p class="cue" data-cue="14"></p>
 <h2><span data-duration="15"></span>15　<span class="auto" data-heading="15"></span></h2>
 <p data-speech="15"></p><p class="cue" data-cue="15"></p>
-<h2><span data-duration="16"></span>16　<span class="auto" data-heading="16"></span></h2>
-<p data-speech="16"></p><p class="cue" data-cue="16"></p>
 <footer><span>一张奶娃图，能演几场戏？</span><span>成员 B　2 / 2</span></footer></article>
 <article>
 <header><span>计算机视觉课程项目</span><span>两人共答</span></header><h1>答辩备忘与素材出处</h1>
 
 <h2>哪些工作使用了现有模型？</h2>
-<p>Faster R-CNN 找人，SAM 2.1（早期样片）或 SAM 3 Tracker（舞蹈）分割人物，RTMW-L 估计关键点，LaMa 修补背景。项目实现了跨帧关联与稳定、角色部件绑定、网格变形、光照融合和视频处理流程。没有从零训练这些基础模型。</p>
+<p>Faster R-CNN 找人，SAM 2.1（早期样片）或 SAM 3 Tracker（两段舞蹈）分割人物，RTMW-L 估计关键点，LaMa 修补背景。项目实现了跨帧关联与稳定、角色部件绑定、网格变形、光照融合和视频处理流程。没有从零训练这些基础模型。</p>
 
 <h2>能直接给任意角色图片换姿势吗？</h2>
 <p>演示中的奶娃有专门的部件配置。任意图片若无法可靠定位关节，系统会保留素材姿势。只有一张图还无法恢复真实背面、遮挡纹理和深度。</p>
@@ -55,4 +53,4 @@
 <h2>如何复现实验？</h2>
 <p>前四段实验使用 f8a226f，角色 dot-naiwa-0204.png。片段分别从现代舞第 7 秒、开合跳第 6 秒、群舞第 48 秒、黑白单人舞第 4 秒开始，时长为 4、3、2.5、4 秒。鞋尖实验固定同一份姿态，分别传入空方向提示与稳定后的方向，统计相邻有效帧的水平符号变化。第 8 页按平滑前的人物记录逐条统计，黑白单人舞第 27、28、32 帧初始姿态为空。</p>
 
-<h2>图像和视频来源</h2><p class="src">五张 GIF 来自项目组收藏，生成工具未核实。雨中镜头有手工关键帧辅助。<a href="https://www.bilibili.com/video/BV1Sx411R7re/">《偶像练习生》蔡徐坤自我介绍片段</a>，<a href="https://www.bilibili.com/video/BV1LWrdYFEL7/">《肖申克的救赎》雨中重获自由片段</a>。</p><p class="src"><a href="https://commons.wikimedia.org/wiki/File:Woman_yoga_pose.jpg">BodyBendYoga / Nappy.co，Woman yoga pose</a>，CC0 1.0。</p><p class="src"><a href="https://commons.wikimedia.org/wiki/File:Four_guys_doing_Parkour_(2008).jpg">Arber57，Four guys doing Parkour (2008)</a>，公有领域。</p><p class="src"><a href="https://commons.wikimedia.org/wiki/File:CompetitiveDanceGroup.jpg">Jim Lamberson (Lambtron)，CompetitiveDanceGroup</a>，公有领域。</p><p class="src"><a href="https://www.pexels.com/video/video-of-a-man-dancing-7571381/">Antoni Shkraba，Pexels 7571381</a>，截取第 7 至 11 秒。</p><p class="src"><a href="https://www.pexels.com/video/woman-doing-jumping-jacks-5025960/">olia danilevich，Pexels 5025960</a>，截取第 6 至 9 秒。</p><p class="src"><a href="https://commons.wikimedia.org/wiki/File:Charleston-dance.webm">ARTSEDGE The Kennedy Center，Charleston-dance.webm</a>，<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>。截取、裁剪、静音、慢放，右侧叠加人体掩码和姿态。</p><p class="src"><a href="https://www.pexels.com/video/857070/">Vimeo，Pexels 857070</a>，截取第 4 至 8 秒。</p><p class="src"><a href="https://github.com/Zh1fen/character_swap/tree/f8a226f">项目源码</a>　<a href="https://github.com/hakimel/reveal.js">reveal.js 5.2.1</a>　所有对照均来自项目输出，部分画面做了裁剪或慢放。</p><footer><span>让角色跟着人动</span><span>两人共用</span></footer></article></html>
+<h2>图像和视频来源</h2><p class="src">五张 GIF 来自项目组收藏，生成工具未核实。<a href="https://www.bilibili.com/video/BV1Sx411R7re/">《偶像练习生》蔡徐坤自我介绍片段</a>，<a href="https://www.bilibili.com/video/BV1FjhE6PEGb/">《闪身步》原版教学选段</a>。</p><p class="src"><a href="https://commons.wikimedia.org/wiki/File:Woman_yoga_pose.jpg">BodyBendYoga / Nappy.co，Woman yoga pose</a>，CC0 1.0。</p><p class="src"><a href="https://commons.wikimedia.org/wiki/File:Four_guys_doing_Parkour_(2008).jpg">Arber57，Four guys doing Parkour (2008)</a>，公有领域。</p><p class="src"><a href="https://commons.wikimedia.org/wiki/File:CompetitiveDanceGroup.jpg">Jim Lamberson (Lambtron)，CompetitiveDanceGroup</a>，公有领域。</p><p class="src"><a href="https://www.pexels.com/video/video-of-a-man-dancing-7571381/">Antoni Shkraba，Pexels 7571381</a>，截取第 7 至 11 秒。</p><p class="src"><a href="https://www.pexels.com/video/woman-doing-jumping-jacks-5025960/">olia danilevich，Pexels 5025960</a>，截取第 6 至 9 秒。</p><p class="src"><a href="https://commons.wikimedia.org/wiki/File:Charleston-dance.webm">ARTSEDGE The Kennedy Center，Charleston-dance.webm</a>，<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>。截取、裁剪、静音、慢放，右侧叠加人体掩码和姿态。</p><p class="src"><a href="https://www.pexels.com/video/857070/">Vimeo，Pexels 857070</a>，截取第 4 至 8 秒。</p><p class="src"><a href="https://github.com/Zh1fen/character_swap/tree/f8a226f">项目源码</a>　<a href="https://github.com/hakimel/reveal.js">reveal.js 5.2.1</a>　所有对照均来自项目输出，部分画面做了裁剪或慢放。</p><footer><span>让角色跟着人动</span><span>两人共用</span></footer></article></html>

@@ -454,12 +454,6 @@ body {
 .reveal .light .copy {
   margin-bottom: 45px;
 }
-.reveal .turn .split {
-  margin-top: 65px;
-}
-.reveal .turn .copy {
-  padding-bottom: 35px;
-}
 .reveal .result .split {
   grid-template-columns: 670px 412px;
   gap: 78px;
@@ -633,3 +627,13 @@ body.static {
 .reveal .compare .scrub {margin-top:25px}
 .reveal .compare + .line {margin-top:30px;font-size:24px}
 .static .compare canvas {display:none}
+
+/* Keep the portrait GIF intact beside the cropped 4:3 teaching clip. */
+.reveal .step .compare {margin-top:0}
+.step .compare .frame {aspect-ratio:3.2}
+.step .compare .reference {object-fit:contain;background:#192448}
+.step .compare .frame > :first-child {object-position:16.667% center}
+.step .compare .frame > .print-right {object-position:100% center}
+.reveal .step .legends {margin-top:12px}
+.reveal .step .scrub {margin-top:12px}
+.reveal .step .line {margin-top:16px}

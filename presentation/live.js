@@ -213,8 +213,9 @@ for (const film of document.querySelectorAll(".film")) {
   const sync = () => {
     if (ctx && video.readyState >= 2) {
       const half = video.videoWidth / 2;
+      const inset = film.closest(".step") ? half * 0.1 : 0;
       for (const side of [0, 1]) {
-        ctx.drawImage(video, side * half, 0, half, video.videoHeight,
+        ctx.drawImage(video, side * half + 2 * inset, 0, half - 2 * inset, video.videoHeight,
                       side * 1280, 0, 640, 480);
       }
       canvas.classList.add("ready");

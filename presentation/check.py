@@ -15,7 +15,7 @@ def check(browser, path):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(path.as_uri())
     page.wait_for_function("window.Reveal && Reveal.isReady()")
-    assert page.evaluate("Reveal.getTotalSlides()") == 16
+    assert page.evaluate("Reveal.getTotalSlides()") == 15
     assert page.locator("section.cover img").count() == 1
     page.evaluate("Promise.all(Array.from(document.images, image => image.decode()))")
     for width, height in [(1024, 768), (1920, 1080), (1280, 720)]:
@@ -36,7 +36,7 @@ def check(browser, path):
     speaker = popup.value
     speaker.locator("#forward").click()
     page.wait_for_function("Reveal.getIndices().h === 1")
-    assert "02 / 16" in speaker.locator("#number").inner_text()
+    assert "02 / 15" in speaker.locator("#number").inner_text()
     speaker.keyboard.press("2")
     page.wait_for_function("Reveal.getIndices().h === 8")
     assert "讲解人乙" in speaker.locator("#number").inner_text()
@@ -49,13 +49,13 @@ def check(browser, path):
     page.wait_for_function("Reveal.getIndices().h === 3")
     assert page.locator(".slides > section").evaluate_all(
         "slides => slides.map(s => s.dataset.by).join('')"
-    ) == "AAAAAAAABBBBBBBB"
+    ) == "AAAAAAAABBBBBBB"
     for role in ("A", "B"):
         assert page.locator(f'section[data-by="{role}"]').evaluate_all(
             "slides => slides.reduce((t,s) => t + Number(s.dataset.time), 0)"
         ) == 240
 
-    for i in range(16):
+    for i in range(15):
         page.evaluate("i => Reveal.slide(i)", i)
         page.wait_for_timeout(370)
         slide = page.locator("section.present")
@@ -66,7 +66,7 @@ def check(browser, path):
                 const v = Reveal.getCurrentSlide().querySelector('video');
                 return v.currentTime > 0 && !v.paused && v.readyState >= 2;
             }""")
-            if i in (14, 15):
+            if i in (13, 14):
                 slide.locator("canvas.ready").wait_for(state="visible")
                 assert slide.locator(".reference").evaluate("img => img.naturalWidth > 0")
                 assert slide.locator(".legends span").count() == 3
@@ -93,7 +93,7 @@ def check(browser, path):
             page.mouse.move(130, 328)
             page.mouse.up()
             assert int(slide.locator(".wipe").get_attribute("aria-valuenow")) < 16
-    page.evaluate("Reveal.slide(13)")
+    page.evaluate("Reveal.slide(12)")
     page.wait_for_timeout(400)
     page.keyboard.press("t")
     assert page.locator(".stage.pose").count() == 1
