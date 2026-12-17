@@ -203,7 +203,22 @@ for (const film of document.querySelectorAll(".film")) {
   const button = film.querySelector("button");
   const bar = film.querySelector("input");
   const output = film.querySelector("output");
+  // 同一个解码帧分到左右两栏，中央 GIF 保持原生播放节奏。
+  const canvas = film.querySelector("canvas");
+  const ctx = canvas?.getContext("2d");
+  if (canvas) {
+    canvas.onclick = toggle;
+    video.addEventListener("loadeddata", () => sync());
+  }
   const sync = () => {
+    if (ctx && video.readyState >= 2) {
+      const half = video.videoWidth / 2;
+      for (const side of [0, 1]) {
+        ctx.drawImage(video, side * half, 0, half, video.videoHeight,
+                      side * 1280, 0, 640, 480);
+      }
+      canvas.classList.add("ready");
+    }
     const index = Math.floor(video.currentTime * Number(bar.dataset.rate) + 0.0001) + 1;
     bar.value = Math.min(index, Number(bar.max));
     output.value = bar.value.padStart(3, "0") + " / " + bar.max.padStart(3, "0");

@@ -66,6 +66,15 @@ def check(browser, path):
                 const v = Reveal.getCurrentSlide().querySelector('video');
                 return v.currentTime > 0 && !v.paused && v.readyState >= 2;
             }""")
+            if i in (14, 15):
+                slide.locator("canvas.ready").wait_for(state="visible")
+                assert slide.locator(".reference").evaluate("img => img.naturalWidth > 0")
+                assert slide.locator(".legends span").count() == 3
+                # file:// 源码页的跨文件视频不允许读回像素，单文件版可以。
+                if path.name == "Show.html":
+                    assert slide.locator("canvas").evaluate(
+                        "c => c.getContext('2d').getImageData(1600, 240, 1, 1).data[3] === 255"
+                    )
             slider = slide.locator('input[type=range]')
             frame_count = round(video.evaluate("v => v.duration") * float(slider.get_attribute("data-rate")))
             assert frame_count == int(slider.get_attribute("max")), (i, frame_count)

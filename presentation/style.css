@@ -614,7 +614,22 @@ body.static {
 .reveal .takes figcaption {text-align:left;font-size:28px;margin:18px 0 7px}
 .takes b {color:var(--blue);margin-right:12px}
 .reveal .story3 .line {border-top:1px solid var(--rule);padding-top:17px;margin-top:22px}
-.reveal :is(.story15,.story16) .film {width:1088px;margin:0 auto}
-.reveal :is(.story15,.story16) .legends {margin-top:7px}
-.reveal :is(.story15,.story16) .scrub {margin-top:5px}
-.reveal :is(.story15,.story16) .line {margin-top:10px;font-size:23px}
+
+.reveal .compare {margin:44px auto 0}
+.compare .frame {aspect-ratio:4}
+.compare .frame > * {position:absolute;top:0;height:100%;width:100%}
+.compare canvas {left:0;cursor:pointer}
+.compare .frame > :first-child, .compare .frame > .print-right {
+  width:33.333333%;object-fit:cover;object-position:left;left:0
+}
+.compare .frame > .print-right {object-position:right;left:auto;right:0}
+.compare canvas.ready {z-index:1}
+.compare .frame > .reference {
+  left:33.333333%;width:33.333333%;z-index:2;
+  object-fit:cover;box-shadow:0 0 0 8px var(--surface)
+}
+.compare .legends small {font-size:16px;color:var(--muted);font-weight:500}
+.reveal .compare .legends {margin-top:18px}
+.reveal .compare .scrub {margin-top:25px}
+.reveal .compare + .line {margin-top:30px;font-size:24px}
+.static .compare canvas {display:none}
