@@ -2,6 +2,22 @@
 
 上传单人照或多人照，将检测到的人物换成同一个所选角色。可以选择「跟随原图姿态」或「保留素材姿态」。页面还可查看替换人数、直接覆盖结果、人体关节和补洞区域。
 
+## 奶娃 3D
+
+在工作台选择「奶娃 3D」和「跟随原图姿态」，可处理图片和视频。原来的 PNG 角色仍可选。保留素材姿态或没有检测到关节时，使用固定角度的渲染图。
+
+![奶娃三视图](assets/naiwa3d/model.jpg)
+
+[下载静态 GLB](assets/naiwa3d/Naiwa.glb) · [网格建模和渲染代码](core/naiwa3d.py)
+
+根据奶娃参考图手工拟合躯干截面、腹斑、五官和四肢，侧面与背面由轮廓推算。程序逐帧按肩髋方向和四肢关节生成网格，估计手臂与抬膝深度，再用 OpenGL 深度测试处理遮挡。单目动作可能出现前后误判和穿模。GLB 只保存静态网格和顶点色，动作由 Python 驱动。
+
+服务器需要可用的 EGL 和 OpenGL 3.3 环境。安装 requirements.txt 后，在项目根目录运行以下命令重新导出模型。展示视频脚本 scripts/render_showcase.py 支持追加 --three-d 选项。
+
+```bash
+python -c "from core.naiwa3d import export_glb; export_glb('assets/naiwa3d/Naiwa.glb')"
+```
+
 ## 课堂展示
 
 [离线演示](presentation/export/Show.html) · [静态幻灯片](presentation/export/Slides.pdf) · [双人讲稿与答辩备忘](presentation/export/Talk.pdf)

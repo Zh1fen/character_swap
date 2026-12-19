@@ -35,7 +35,7 @@ def complete(people):
     return [g[0] for g in _stabilize_frames(result)]
 
 
-def dance(frames, people, device, *, step=False):
+def dance(frames, people, device, *, step=False, three_d=False):
     poses = complete(people)
     mask = np.stack(
         [cv2.dilate(np.uint8(p.removal), np.ones((17, 17), np.uint8)) for p in people]
@@ -44,13 +44,13 @@ def dance(frames, people, device, *, step=False):
     if not step:
         plate[:135, 500:] = frames[0][:135, 500:]
         plate[350:] = frames[120][350:]
-    draw = role_renderer("dot-naiwa-0204.png", device, follow=True)
+    draw = role_renderer("builtin:奶娃 3D" if three_d else "dot-naiwa-0204.png", device, follow=True)
     light = measure(plate, np.zeros(plate.shape[:2]))
     bottoms = np.array([np.where(p.mask)[0].max() for p in people])
     floor = np.percentile(bottoms, 90)
     for i, (frame, p) in enumerate(zip(frames, poses, strict=True)):
         target = p.pose
-        if step:
+        if step and not three_d:
             # 奶娃身长腿短，保持双脚不动，把髋关节下移，肩和手只跟随一部分。
             points = {}
             for name, point in target.xy.items():
@@ -228,7 +228,7 @@ def render(frame, i, draw):
     return np.uint8(np.clip(plate * (1 - a) + a * color, 0, 255))
 
 
-def make_comparison(scene, source, output, device):
+def make_comparison(scene, source, output, device, *, three_d=False):
     if source.resolve() == output.resolve():
         raise ValueError("输出文件不能与源视频相同")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -264,12 +264,12 @@ def make_comparison(scene, source, output, device):
                 people.append(group[0])
             encode(
                 result,
-                dance(frames, people, device, step=scene == "step"),
+                dance(frames, people, device, step=scene == "step", three_d=three_d),
                 30 if scene == "step" else 25,
                 ffmpeg,
             )
         else:
-            draw = role_renderer("dot-naiwa-0204.png", "cpu", follow=True)
+            draw = role_renderer("builtin:奶娃 3D" if three_d else "dot-naiwa-0204.png", "cpu", follow=True)
             frames = list(
                 decode(
                     source, 2420 / 30, 273 / 30, crop=(180, 0, 920, 692), long_side=640
@@ -295,5 +295,6 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--three-d", action="store_true", help="使用奶娃 3D 网格角色")
     args = parser.parse_args()
-    make_comparison(args.scene, args.source, args.output, args.device)
+    make_comparison(args.scene, args.source, args.output, args.device, three_d=args.three_d)

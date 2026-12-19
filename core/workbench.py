@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from . import naiwa3d
 from .articulation import render_rig
 from .characters import BUILTINS, character_sprite, draw_character
 from .composite import render_swap, stack_roles
@@ -67,12 +68,12 @@ def role_renderer(role, device, *, follow):
                 return place_material(artwork, person.mask, person.pose,
                                       width_cap=width_cap if len(people) > 1 else None, floor=floor)
             if builtin:
-                return draw_character(person.pose, shape[::-1], role_name)
+                return draw_character(person.pose, shape[::-1], role_name, scene_light=light)
             return render_rig(rig, person.pose, shape[::-1], light=light)
 
         return stack_roles((layer(person) for person in people), shape)
 
-    render.scene_light = bool(rig and rig.scene_light)
+    render.scene_light = bool(rig and rig.scene_light) or (builtin and follow and role_name == naiwa3d.TITLE)
     return render
 
 
