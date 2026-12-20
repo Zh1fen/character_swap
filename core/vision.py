@@ -13,6 +13,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
+from .softbody import Spring
+
 ROOT = Path(__file__).resolve().parents[1]
 SAM3_ID = "facebook/sam3"
 SAM2_ID = "facebook/sam2.1-hiera-tiny"
@@ -54,6 +56,8 @@ class Pose:
     foot_heading: tuple[float | None, float | None] = (None, None)  # 左右脚的横向投影，按躯干长度归一化
 
     yaw_radians: float | None = None  # 视频轨迹上的连续朝向，供三维角色使用。
+
+    spring: Spring | None = None
 
     def midpoint(self, part: str) -> np.ndarray:
         return (self.xy[f"left_{part}"] + self.xy[f"right_{part}"]) / 2

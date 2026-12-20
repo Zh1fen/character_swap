@@ -6,6 +6,7 @@ from threading import local
 import cv2
 import numpy as np
 
+from .softbody import deform
 from .vision import facing_score
 
 TITLE = "奶娃 3D"
@@ -43,6 +44,8 @@ def spline(points, n=5):
 
 
 class Mesh:
+    tube_columns = 32
+
     def __init__(self):
         self.parts = []
         self.count = 0
@@ -79,7 +82,7 @@ class Mesh:
         for t in tangent:
             normal = unit(normal - t * np.dot(normal, t))
             frames.append(normal)
-        s, c, _ = rings(len(path), 32)
+        s, c, _ = rings(len(path), self.tube_columns)
         radial = (
             np.array(frames)[:, None] * c[:, None]
             + np.cross(tangent, frames)[:, None] * s[:, None]
@@ -234,6 +237,7 @@ def _pose_mesh(pose):
                 angle = np.pi - angle
     rot = axis @ yaw(angle)
     body(mesh, rot)
+    legs = []
     occluders = []
     for sign, side in [(1, "left"), (-1, "right")]:
         shoulder = rot @ [sign * 0.415, -0.019, 0]
@@ -322,6 +326,7 @@ def _pose_mesh(pose):
                 BROWN,
             )
             blend_root(mesh, rot, hip, knee, 0.226, 0.185)
+            legs.append(mesh.parts[-1][0])
             occluders.append((knee, ankle, 0.14))
             mesh.ball(
                 ankle + foot_rot @ [0, 0.033, 0.078],
@@ -336,6 +341,10 @@ def _pose_mesh(pose):
                     BROWN,
                     foot_rot,
                 )
+    if pose is not None and pose.spring is not None:
+        deform(mesh.parts[0][0], axis, pose.spring)
+        for leg in legs:
+            deform(leg, axis, pose.spring, leg_columns=mesh.tube_columns)
     shade_torso(mesh, occluders)
     v, f = mesh.arrays()
     return v, f, origin, scale, rot

@@ -16,7 +16,7 @@ from core.vision import Pose, segmentation_backend
 from core.workbench import role_renderer
 
 
-def complete(people):
+def complete(people, *, soft_fps=None):
     # 人走近相机后，脚踝会离开画面。沿小腿方向延伸到画外，保留仍可见的大腿。
     valid = [i for i, p in enumerate(people) if p.pose is not None]
     result = []
@@ -32,11 +32,11 @@ def complete(people):
                 xy[ankle] = knee + np.array([delta[0] * 0.24, 0.85 * pose.torso])
                 z[ankle] = z.get(side + "_knee", 0.0)
         result.append([replace(p, pose=replace(pose, xy=xy, z=z))])
-    return [g[0] for g in _stabilize_frames(result)]
+    return [g[0] for g in _stabilize_frames(result, soft_fps=soft_fps)]
 
 
 def dance(frames, people, device, *, step=False, three_d=False):
-    poses = complete(people)
+    poses = complete(people, soft_fps=(30 if step else 25) if three_d else None)
     mask = np.stack(
         [cv2.dilate(np.uint8(p.removal), np.ones((17, 17), np.uint8)) for p in people]
     )

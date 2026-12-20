@@ -10,10 +10,12 @@ from tempfile import TemporaryDirectory
 import cv2
 import numpy as np
 
+from . import naiwa3d
 from .composite import render_swap
 from .inpainting import inpaint_background
 from .lighting import LightMeter
 from .people import _foot_contacts, video_people
+from .softbody import simulate
 from .video_cache import VideoAnalysisCache
 from .vision import facing_score, segmentation_backend
 from .workbench import role_renderer
@@ -372,7 +374,7 @@ def _steady_contacts(poses):
     return result
 
 
-def _stabilize_frames(analyses):
+def _stabilize_frames(analyses, *, soft_fps=None):
     """在短窗口内用掩码或检测框的重合度关联人物，遮挡时跳过不完整骨架。"""
     analyses = _bridge_pose_gaps(analyses)
     tracks = []
@@ -417,10 +419,12 @@ def _stabilize_frames(analyses):
             for (_, _, person), pose, facing, hint in zip(track, poses, rear, _directions(poses), strict=True)
         ]
         headings = _foot_headings(grounded)
-        for (index, person_index, person), pose, feet, angle in zip(
-            track, _steady_contacts(grounded), headings, _smooth_yaw(grounded), strict=True
+        springs = simulate(grounded, soft_fps) if soft_fps else [None] * len(track)
+        for (index, person_index, person), pose, feet, angle, spring in zip(
+            track, _steady_contacts(grounded), headings, _smooth_yaw(grounded), springs, strict=True
         ):
-            smoothed[index][person_index] = replace(person, pose=replace(pose, foot_heading=feet, yaw_radians=float(angle)))
+            target = replace(pose, foot_heading=feet, yaw_radians=float(angle), spring=spring)
+            smoothed[index][person_index] = replace(person, pose=target)
     return smoothed
 
 
@@ -565,7 +569,7 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
                 for frame, group in zip(originals, people, strict=True)
             ]).astype(np.uint8)
             if follow:
-                people = _stabilize_frames(people)
+                people = _stabilize_frames(people, soft_fps=fps if role == f"builtin:{naiwa3d.TITLE}" else None)
             padded = np.stack([cv2.dilate(mask, np.ones((9, 9), np.uint8)) for mask in masks])
             steady = _steady_camera(originals, padded)
             background = _background(originals, padded.astype(bool)) if steady else None
@@ -585,14 +589,14 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
                     for mask, group in zip(masks, people, strict=True):
                         if len(group) == 1 and group[0].pose is not None:
                             _cover_edge_hands(mask, group[0].pose)
-                # 把已输出帧的朝向带入重叠窗口，保留原始关节，防止重复平滑。
+                # 把已输出帧的朝向和弹簧状态带入重叠窗口，保留原始关节，防止重复平滑。
                 for index, _ in shot[max(0, end - TRACK_CONTEXT):end]:
                     original = previous.get(index)
                     if original:
                         group = people[index - shot[0][0]]
                         previous[index] = tuple(
                             replace(p, pose=replace(p.pose, facing_hint=q.pose.facing_hint,
-                                                    foot_heading=q.pose.foot_heading))
+                                                    foot_heading=q.pose.foot_heading, spring=q.pose.spring))
                             if p.pose and q.pose else p for p, q in zip(original, group, strict=True)
                         )
             items = islice(zip(originals, people, masks, strict=True), begin, end)
