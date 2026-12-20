@@ -6,6 +6,8 @@ import numpy as np
 import trimesh
 
 from core import naiwa3d
+from core.video import _smooth_yaw
+from core.vision import Pose
 
 
 class Naiwa3DTest(unittest.TestCase):
@@ -29,3 +31,22 @@ class Naiwa3DTest(unittest.TestCase):
             self.assertEqual(len(mesh.faces), len(faces))
             self.assertTrue(np.isfinite(mesh.vertices).all())
             self.assertGreater(np.ptp(mesh.vertices[:, 2]), 1.0)
+
+    def test_turn_transition(self):
+        xy = {"nose": np.array([0.0, -1.0])}
+        for sign, side in [(1, "left"), (-1, "right")]:
+            for name, y in [("shoulder", 0.0), ("hip", 1.0), ("wrist", 1.0)]:
+                xy[side + "_" + name] = np.array([sign * 0.4, y])
+        front = Pose(xy, {})
+        rear = Pose(xy, {}, back_facing=True)
+        angles = _smooth_yaw([front] * 6 + [rear] * 6)
+        self.assertAlmostEqual(angles[0], 0.0)
+        self.assertAlmostEqual(angles[-1], np.pi)
+        self.assertLess(np.max(np.abs(np.diff(angles))), 1.0)
+
+    def test_rotation_preserves_shape(self):
+        v, _, _, _ = naiwa3d.model()
+        turned, _, _, _ = naiwa3d.model(angle=0.71)
+        np.testing.assert_allclose(
+            v[:, :3] @ naiwa3d.yaw(0.71).T, turned[:, :3], atol=2e-5
+        )

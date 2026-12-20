@@ -100,6 +100,15 @@ def _consistent_sides(poses):
     return poses
 
 
+def _smooth_yaw(poses):
+    """在连续角度上平滑，背向跨越正负 π 时避免绕回正面。"""
+    angles = np.clip([1.8 * facing_score(p) for p in poses], -1., 1.)
+    rear = np.array([p.back_facing for p in poses])
+    angles = np.unwrap(np.where(rear, np.pi - angles, angles))
+    window = np.pad(angles, 3, mode="edge")
+    return np.convolve(window, np.array([1, 3, 6, 8, 6, 3, 1]) / 28, mode="valid")
+
+
 def _directions(poses):
     """多数帧支持转头才切换素材，避免朝向在阈值两侧反复翻转。"""
     scores = np.array([facing_score(pose) for pose in poses])
@@ -408,8 +417,10 @@ def _stabilize_frames(analyses):
             for (_, _, person), pose, facing, hint in zip(track, poses, rear, _directions(poses), strict=True)
         ]
         headings = _foot_headings(grounded)
-        for (index, person_index, person), pose, feet in zip(track, _steady_contacts(grounded), headings, strict=True):
-            smoothed[index][person_index] = replace(person, pose=replace(pose, foot_heading=feet))
+        for (index, person_index, person), pose, feet, angle in zip(
+            track, _steady_contacts(grounded), headings, _smooth_yaw(grounded), strict=True
+        ):
+            smoothed[index][person_index] = replace(person, pose=replace(pose, foot_heading=feet, yaw_radians=float(angle)))
     return smoothed
 
 

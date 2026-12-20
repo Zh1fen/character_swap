@@ -53,6 +53,8 @@ class Pose:
     facing_hint: int | None = None  # 视频朝向，-1 向左，1 向右，0 保留素材原向。
     foot_heading: tuple[float | None, float | None] = (None, None)  # 左右脚的横向投影，按躯干长度归一化
 
+    yaw_radians: float | None = None  # 视频轨迹上的连续朝向，供三维角色使用。
+
     def midpoint(self, part: str) -> np.ndarray:
         return (self.xy[f"left_{part}"] + self.xy[f"right_{part}"]) / 2
 
