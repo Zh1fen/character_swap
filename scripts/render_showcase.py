@@ -35,7 +35,8 @@ def complete(people, *, soft_fps=None):
     return [g[0] for g in _stabilize_frames(result, soft_fps=soft_fps)]
 
 
-def dance(frames, people, device, *, step=False, three_d=False):
+def dance(frames, people, device, *, step=False, three_d=False, carved=False):
+    three_d = three_d or carved
     poses = complete(people, soft_fps=(30 if step else 25) if three_d else None)
     mask = np.stack(
         [cv2.dilate(np.uint8(p.removal), np.ones((17, 17), np.uint8)) for p in people]
@@ -44,7 +45,8 @@ def dance(frames, people, device, *, step=False, three_d=False):
     if not step:
         plate[:135, 500:] = frames[0][:135, 500:]
         plate[350:] = frames[120][350:]
-    draw = role_renderer("builtin:奶娃 3D" if three_d else "dot-naiwa-0204.png", device, follow=True)
+    role = "builtin:奶娃 3D" if three_d else "dot-naiwa-0204.png"
+    draw = role_renderer("builtin:奶娃 3D · 雕刻版" if carved else role, device, follow=True)
     light = measure(plate, np.zeros(plate.shape[:2]))
     bottoms = np.array([np.where(p.mask)[0].max() for p in people])
     floor = np.percentile(bottoms, 90)
@@ -228,7 +230,7 @@ def render(frame, i, draw):
     return np.uint8(np.clip(plate * (1 - a) + a * color, 0, 255))
 
 
-def make_comparison(scene, source, output, device, *, three_d=False):
+def make_comparison(scene, source, output, device, *, three_d=False, carved=False):
     if source.resolve() == output.resolve():
         raise ValueError("输出文件不能与源视频相同")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -264,7 +266,7 @@ def make_comparison(scene, source, output, device, *, three_d=False):
                 people.append(group[0])
             encode(
                 result,
-                dance(frames, people, device, step=scene == "step", three_d=three_d),
+                dance(frames, people, device, step=scene == "step", three_d=three_d, carved=carved),
                 30 if scene == "step" else 25,
                 ffmpeg,
             )
@@ -296,5 +298,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--three-d", action="store_true", help="使用奶娃 3D 网格角色")
+    parser.add_argument("--carved", action="store_true", help="使用 Blender 雕刻版全身角色")
     args = parser.parse_args()
-    make_comparison(args.scene, args.source, args.output, args.device, three_d=args.three_d)
+    if args.carved and args.scene == "rain":
+        parser.error("雕刻版仅用于全身片段")
+    make_comparison(args.scene, args.source, args.output, args.device, three_d=args.three_d, carved=args.carved)

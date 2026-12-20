@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 from . import naiwa3d
 from .vision import Pose
 
-BUILTINS = ("橙色机器人", "白色宇航员", naiwa3d.TITLE)
+BUILTINS = ("橙色机器人", "白色宇航员", *naiwa3d.TITLES)
 PALETTES = {
     BUILTINS[0]: ("#30273b", "#f48a43", "#ffb35e", "#c45734", "#6ce0ce"),
     BUILTINS[1]: ("#24344a", "#ece6cf", "#fff9e1", "#aebbd0", "#ffb55e"),
@@ -18,8 +18,8 @@ def _tuple(position):
 
 
 def draw_character(pose: Pose, size: tuple[int, int], title: str, *, scene_light=None) -> np.ndarray:
-    if title == naiwa3d.TITLE:
-        return naiwa3d.render(size, pose, light=scene_light)
+    if title in naiwa3d.TITLES:
+        return naiwa3d.render(size, pose, light=scene_light, carved=title != naiwa3d.TITLE)
     ink, main, light, shade, accent = PALETTES[title]
     canvas = Image.new("RGBA", (size[0] * 2, size[1] * 2))
     draw = ImageDraw.Draw(canvas)
@@ -91,8 +91,8 @@ def draw_character(pose: Pose, size: tuple[int, int], title: str, *, scene_light
 
 
 def character_sprite(title: str) -> np.ndarray:
-    if title == naiwa3d.TITLE:
-        return naiwa3d.render((240, 258), angle=.38)
+    if title in naiwa3d.TITLES:
+        return naiwa3d.render((240, 258), angle=.38, carved=title != naiwa3d.TITLE)
     groups = {
         "nose": (120, 47), "left_shoulder": (147, 85), "right_shoulder": (93, 85),
         "left_elbow": (175, 110), "right_elbow": (65, 110),

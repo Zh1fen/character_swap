@@ -569,7 +569,7 @@ def replace_video(source, destination, role, device, *, follow, quality, start, 
                 for frame, group in zip(originals, people, strict=True)
             ]).astype(np.uint8)
             if follow:
-                people = _stabilize_frames(people, soft_fps=fps if role == f"builtin:{naiwa3d.TITLE}" else None)
+                people = _stabilize_frames(people, soft_fps=fps if role in {f"builtin:{name}" for name in naiwa3d.TITLES} else None)
             padded = np.stack([cv2.dilate(mask, np.ones((9, 9), np.uint8)) for mask in masks])
             steady = _steady_camera(originals, padded)
             background = _background(originals, padded.astype(bool)) if steady else None

@@ -12,6 +12,25 @@
 
 根据奶娃参考图手工拟合躯干截面、腹斑、五官和四肢，侧面与背面由轮廓推算。程序逐帧按肩髋方向和四肢关节生成网格，估计手臂与抬膝深度，再用 OpenGL 深度测试处理遮挡。单目动作可能出现前后误判和穿模。肩髋交界处按曲面距离混合法线，四肢对身体的遮挡产生柔和接触影。视频按轨迹对朝向做七帧加权平滑。GLB 保存静态网格和顶点色，动作由 Python 驱动，细绒质感和环境侧光由工作台的着色器生成。
 
+### Blender 雕刻版与单图重建
+
+工作台的「奶娃 3D · 雕刻版」适合全身照片、舞蹈和有完整腿部关键点的视频。选择「跟随原图姿态」即可使用，原有「奶娃 3D」仍保留。缺少腿部关节时沿用旧版上半身渲染。复杂的关节折叠仍可能造成拉伸和穿模。
+
+![同一张奶娃原图的两种建模方式](assets/naiwa3d/routes.jpg)
+
+[Blender 工程](assets/naiwa3d/Naiwa.blend) · [绑定骨骼的 GLB](assets/naiwa3d/Naiwa-Sculpt.glb) · [TripoSR 静态 GLB](assets/naiwa3d/Naiwa-Tripo.glb) · [闪身步左右对比](assets/naiwa3d/sculpt-step.mp4)
+
+- Blender 4.3 使用 [Python 脚本](scripts/sculpt_naiwa.py)封闭原始网格，以体素重建融合肩髋、手指和脚掌，随后调整眼睑、嘴角和脸颊。沿网格边扩散顶点权重，绑定躯干和四肢共 11 根骨骼。工程保留粒子短绒、灯光和相机。GLB 保留骨架和顶点颜色，未烘焙动作及粒子毛发。
+- 工作台使用[网格蒙皮](core/sculpt.py)和导出的 skin.npz 驱动身体，保留独立五官、软体回弹和场景光照。视频左右分别为旧版和雕刻版。工作台用 OpenGL 模拟表面细绒，离线预览用 Cycles。视频与图片处理无需安装 Blender。
+- [TripoSR](https://github.com/VAST-AI-Research/TripoSR) 使用[预训练权重](https://huggingface.co/stabilityai/TripoSR)从原始透明图重建，前景占比 0.85，灰色背景，等值面提取分辨率 192。生成的背部存在纵向条纹，两脚高度不一，因此仅用于静态比较。上图使用同一摄影棚渲染，第一行由手标姿态摆出近似原图的动作，第二行保留模型推断的原始姿势。
+
+离线制作可选用以下命令，在项目根目录分别切换到相应环境。Blender 脚本使用 Python 3.11、bpy 4.3.0、NumPy 1.26、SciPy 1.14 和项目依赖，生成文件放在 outputs/three。重新生成后将 skin.npz 放入 assets/naiwa3d 才会更新工作台。TripoSR 脚本需要独立安装上游 tsr 和依赖，准备 DINO 的 facebook/dino-vitb16 配置及包含 config.yaml 和 model.ckpt 的权重目录。此次在服务器 CPU 上以 PyMCubes 提取等值面，兼容上游 torchmcubes 的坐标顺序。
+
+```bash
+PYTHONPATH=. python scripts/sculpt_naiwa.py
+PYTHONPATH=.:/path/to/TripoSR python scripts/reconstruct_naiwa.py /path/to/weights
+```
+
 ### 腹部惯性与回弹
 
 [落地半速对比](assets/naiwa3d/bounce.mp4) · [闪身步实拍动作对比](assets/naiwa3d/soft-step.mp4) · [弹簧与网格形变](core/softbody.py)

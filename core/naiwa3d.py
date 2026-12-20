@@ -6,10 +6,12 @@ from threading import local
 import cv2
 import numpy as np
 
+from . import sculpt
 from .softbody import deform
 from .vision import facing_score
 
 TITLE = "奶娃 3D"
+TITLES = (TITLE, sculpt.TITLE)
 GOLD = np.array([1.0, 0.783, 0.225])
 BROWN = np.array([0.42, 0.296, 0.14])
 _threads = local()
@@ -216,8 +218,8 @@ def shade_torso(mesh, segments):
     v[:, 6:9] *= 1 - shade[:, None] * np.array([0.33, 0.39, 0.43])
 
 
-def _pose_mesh(pose):
-    angle = 0.0
+def _pose_mesh(pose, carved=False, angle=0.0):
+    targets = []
     mesh = Mesh()
     if pose is None:
         origin = np.zeros(2)
@@ -279,6 +281,19 @@ def _pose_mesh(pose):
                 foot_rot = (
                     yaw(foot_angle) if contact is not None else axis @ yaw(foot_angle)
                 )
+        if carved:
+            if pose is not None:
+                targets.extend(
+                    [
+                        (shoulder, elbow),
+                        (elbow, wrist),
+                        (hip, knee),
+                        (knee, ankle),
+                        (ankle, foot_rot @ yaw(-sign * 0.48)),
+                    ]
+                )
+                occluders.extend([(shoulder, elbow, 0.18), (elbow, wrist, 0.15)])
+            continue
         # 连续截面穿过肘和膝，完整的手指、眼球和脚掌参与深度测试。
         direction = unit(wrist - elbow)
         palm = wrist + 0.09 * direction
@@ -341,7 +356,15 @@ def _pose_mesh(pose):
                     BROWN,
                     foot_rot,
                 )
-    if pose is not None and pose.spring is not None:
+    if carved:
+        vertices, faces = sculpt.pose_skin(
+            rot, targets, axis, pose.spring if pose else None
+        )
+        # 保留可独立控制的眼球和嘴线，替换底模的躯干和四肢。
+        offset = len(vertices) - len(mesh.parts[0][0])
+        mesh.parts = [(vertices, faces), *((v, f + offset) for v, f in mesh.parts[1:])]
+        mesh.parts[-1][0][:, :3] += 0.004 * rot[:, 2]
+    elif pose is not None and pose.spring is not None:
         deform(mesh.parts[0][0], axis, pose.spring)
         for leg in legs:
             deform(leg, axis, pose.spring, leg_columns=mesh.tube_columns)
@@ -424,7 +447,7 @@ void main(){
 }"""
 
 
-def render(size, pose=None, angle=0, light=None):
+def render(size, pose=None, angle=0, light=None, *, carved=False):
     import moderngl as gl
 
     from .composite import paint_contact_shadow
@@ -437,7 +460,10 @@ def render(size, pose=None, angle=0, light=None):
     ctx = _threads.ctx
     program = _threads.program
     width, height = size
-    v, f, origin, scale, rot = _build(pose, angle)
+    if carved and (pose is None or pose.has_legs):
+        v, f, origin, scale, rot = _pose_mesh(pose, True, angle)
+    else:
+        v, f, origin, scale, rot = _build(pose, angle)
     program["inversePose"].write(rot.astype("f4").tobytes())
     program["lateral"].value = float(light.lateral) if light else 0.0
     program["contrast"].value = float(light.contrast) if light else 0.72

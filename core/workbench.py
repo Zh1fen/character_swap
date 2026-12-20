@@ -73,7 +73,7 @@ def role_renderer(role, device, *, follow):
 
         return stack_roles((layer(person) for person in people), shape)
 
-    render.scene_light = bool(rig and rig.scene_light) or (builtin and follow and role_name == naiwa3d.TITLE)
+    render.scene_light = bool(rig and rig.scene_light) or (builtin and follow and role_name in naiwa3d.TITLES)
     return render
 
 
