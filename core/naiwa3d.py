@@ -11,7 +11,8 @@ from .softbody import deform
 from .vision import facing_score
 
 TITLE = "奶娃 3D"
-TITLES = (TITLE, sculpt.TITLE)
+SCULTA = "奶娃 3D · Sculta"
+TITLES = (TITLE, SCULTA, sculpt.TITLE)
 GOLD = np.array([1.0, 0.783, 0.225])
 BROWN = np.array([0.42, 0.296, 0.14])
 _threads = local()
@@ -218,7 +219,7 @@ def shade_torso(mesh, segments):
     v[:, 6:9] *= 1 - shade[:, None] * np.array([0.33, 0.39, 0.43])
 
 
-def _pose_mesh(pose, carved=False, angle=0.0):
+def _pose_mesh(pose, carved=False, angle=0.0, *, sculta=False):
     targets = []
     mesh = Mesh()
     if pose is None:
@@ -238,7 +239,8 @@ def _pose_mesh(pose, carved=False, angle=0.0):
             if pose.back_facing:
                 angle = np.pi - angle
     rot = axis @ yaw(angle)
-    body(mesh, rot)
+    if not sculta:
+        body(mesh, rot)
     legs = []
     occluders = []
     for sign, side in [(1, "left"), (-1, "right")]:
@@ -264,6 +266,10 @@ def _pose_mesh(pose, carved=False, angle=0.0):
                 weight = np.clip((0.86 - lateral) / 0.28, 0.0, 1.0)
                 for point, depth in ((shoulder, 0.23), (elbow, 0.78), (wrist, 0.85)):
                     point[2] += weight * max(0.0, depth - point[2])
+            if sculta:
+                # 胸廓与上臂已经共用皮肤，肩根只承担部分向前位移。
+                rest_depth = (rot @ [sign * 0.415, -0.019, 0])[2]
+                shoulder[2] = 0.68 * rest_depth + 0.32 * shoulder[2]
             if pose.has_legs:
                 knee = target("knee", hip[2] + 0.18)
                 ankle = target("ankle", hip[2] + 0.02)
@@ -281,7 +287,7 @@ def _pose_mesh(pose, carved=False, angle=0.0):
                 foot_rot = (
                     yaw(foot_angle) if contact is not None else axis @ yaw(foot_angle)
                 )
-        if carved:
+        if carved or sculta:
             if pose is not None:
                 targets.extend(
                     [
@@ -356,14 +362,20 @@ def _pose_mesh(pose, carved=False, angle=0.0):
                     BROWN,
                     foot_rot,
                 )
-    if carved:
+    if carved or sculta:
         vertices, faces = sculpt.pose_skin(
-            rot, targets, axis, pose.spring if pose else None
+            rot, targets, axis, pose.spring if pose else None, sculta=sculta
         )
-        # 保留可独立控制的眼球和嘴线，替换底模的躯干和四肢。
-        offset = len(vertices) - len(mesh.parts[0][0])
-        mesh.parts = [(vertices, faces), *((v, f + offset) for v, f in mesh.parts[1:])]
-        mesh.parts[-1][0][:, :3] += 0.004 * rot[:, 2]
+        if sculta:
+            mesh.parts = [(vertices, faces)]
+        else:
+            # 保留可独立控制的眼球和嘴线，替换底模的躯干和四肢。
+            offset = len(vertices) - len(mesh.parts[0][0])
+            mesh.parts = [
+                (vertices, faces),
+                *((v, f + offset) for v, f in mesh.parts[1:]),
+            ]
+            mesh.parts[-1][0][:, :3] += 0.004 * rot[:, 2]
     elif pose is not None and pose.spring is not None:
         deform(mesh.parts[0][0], axis, pose.spring)
         for leg in legs:
@@ -412,6 +424,7 @@ in vec3 n,base,rest;
 out vec4 frag;
 uniform vec3 gain;
 uniform float lateral,contrast;
+uniform bool velvet;
 
 float hash(vec3 p){
     p=fract(p*.1031);
@@ -443,11 +456,19 @@ void main(){
     vec3 c=base*(vec3(.54,.408,.35)+diffuse*vec3(.54,.68,.745));
     c+=skin*(vec3(.99,.85,.51)*rim*.25+fiber+vec3(.015,.022,.018)*gloss);
     c+=vec3(.10)*gloss*(1.-skin);
+    if(velvet){
+        // 细绒的明暗随表面法线变化；保留虹膜和瞳孔的镜面反光。
+        float nap=.034*noise3(rest*6.)+.027*noise3(rest*21.)+detail*.042*noise3(rest*112.);
+        float bounce=pow(1.-clamp(N.z,0.,1.),3.)*.078;
+        c+=skin*(vec3(nap)+vec3(1.,.79,.44)*bounce
+                 +vec3(.004,.01,.021)*smoothstep(.28,.90,diffuse));
+        c+=vec3(.16,.185,.14)*gloss*max(0.,base.g-base.r);
+    }
     frag=vec4(gain*c,1.);
 }"""
 
 
-def render(size, pose=None, angle=0, light=None, *, carved=False):
+def render(size, pose=None, angle=0, light=None, *, carved=False, sculta=False):
     import moderngl as gl
 
     from .composite import paint_contact_shadow
@@ -460,10 +481,11 @@ def render(size, pose=None, angle=0, light=None, *, carved=False):
     ctx = _threads.ctx
     program = _threads.program
     width, height = size
-    if carved and (pose is None or pose.has_legs):
-        v, f, origin, scale, rot = _pose_mesh(pose, True, angle)
+    if (carved or sculta) and (pose is None or pose.has_legs):
+        v, f, origin, scale, rot = _pose_mesh(pose, carved, angle, sculta=sculta)
     else:
         v, f, origin, scale, rot = _build(pose, angle)
+    program["velvet"].value = sculta
     program["inversePose"].write(rot.astype("f4").tobytes())
     program["lateral"].value = float(light.lateral) if light else 0.0
     program["contrast"].value = float(light.contrast) if light else 0.72

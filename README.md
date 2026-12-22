@@ -12,6 +12,25 @@
 
 根据奶娃参考图手工拟合躯干截面、腹斑、五官和四肢，侧面与背面由轮廓推算。程序逐帧按肩髋方向和四肢关节生成网格，估计手臂与抬膝深度，再用 OpenGL 深度测试处理遮挡。单目动作可能出现前后误判和穿模。肩髋交界处按曲面距离混合法线，四肢对身体的遮挡产生柔和接触影。视频按轨迹对朝向做七帧加权平滑。GLB 保存静态网格和顶点色，动作由 Python 驱动，细绒质感和环境侧光由工作台的着色器生成。
 
+### Sculta 版
+
+在工作台选择「奶娃 3D · Sculta」和「跟随原图姿态」。全身关节完整时使用 Sculta 网格，缺少腿部关键点时沿用参数化上半身。旧版角色仍可选。
+
+![Sculta 正面、侧面及背面](assets/naiwa3d/sculta-views.jpg)
+
+[转台预览](assets/naiwa3d/sculta-turn.mp4) · [闪身步对比，左为旧雕刻版，右为 Sculta](assets/naiwa3d/sculta-step.mp4) · [带骨骼 GLB](assets/naiwa3d/Naiwa-Sculta.glb) · [Sculta-Pipe 源文件](assets/naiwa3d/naiwa.sculta)
+
+模型按参考图重新设计了前倾头部、颈胸过渡、腹部和四肢截面。Sculta 生成 32 个部件，Python 离线融合肩髋曲面、生成顶点色并计算蒙皮权重。工作台直接载入 sculta.npz。GLB 包含顶点色和 11 根骨骼。动作、腹部回弹和细绒光照在工作台实时计算，GLB 未烘焙这些效果。手指跟随手掌，复杂交叉和极端关节角度可能出现穿插。
+
+如需重建，在项目依赖之外准备 [Sculta 0.4.7](https://github.com/wrong-nebula/sculta/releases/tag/v0.4.7)、SciPy 和 PyMCubes。以下命令从仓库根目录运行。也可以在第一条命令后添加 --cli 并指定 sculta-3d 包的 bin/sculta.mjs 路径，使用 Node.js 版。
+
+```bash
+PYTHONPATH=. python scripts/build_sculta.py
+PYTHONPATH=. python scripts/sculta_glb.py
+```
+
+使用 scripts/render_showcase.py 制作 step 或 dance 片段时追加 --sculta 即可。
+
 ### Blender 雕刻版与单图重建
 
 工作台的「奶娃 3D · 雕刻版」适合全身照片、舞蹈和有完整腿部关键点的视频。选择「跟随原图姿态」即可使用，原有「奶娃 3D」仍保留。缺少腿部关节时沿用旧版上半身渲染。复杂的关节折叠仍可能造成拉伸和穿模。

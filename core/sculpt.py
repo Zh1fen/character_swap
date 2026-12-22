@@ -1,4 +1,4 @@
-"""Blender 雕刻网格与姿态驱动共用的绑定姿势。"""
+"""角色网格与姿态驱动共用的绑定姿势。"""
 
 from functools import lru_cache
 from pathlib import Path
@@ -28,12 +28,11 @@ REST = np.array(lines)
 TITLE = "奶娃 3D · 雕刻版"
 
 
-@lru_cache(maxsize=1)
-def skin():
+@lru_cache(maxsize=2)
+def skin(sculta=False):
     """预计算每根骨骼的稀疏影响范围和静止姿态法线。"""
-    with np.load(
-        Path(__file__).resolve().parents[1] / "assets/naiwa3d/skin.npz"
-    ) as data:
+    name = "sculta.npz" if sculta else "skin.npz"
+    with np.load(Path(__file__).resolve().parents[1] / "assets/naiwa3d" / name) as data:
         p, f, c, w = (data[key] for key in ("p", "f", "c", "w"))
     weights = w / np.maximum(1, w.sum(1, keepdims=True))
     a, b, d = p[f].transpose(1, 0, 2)
@@ -96,8 +95,8 @@ def wrist_points(p, n, rest, target, anchor, transformed, normals):
     normals += t * (n @ frame(rest).T @ orientation - normals)
 
 
-def pose_skin(rot, targets, axis, spring):
-    f, c, groups, soft = skin()
+def pose_skin(rot, targets, axis, spring, *, sculta=False):
+    f, c, groups, soft = skin(sculta)
     vertices = np.zeros((len(c), 9), "f")
     vertices[:, 6:] = c
     for i, ((ids, weight, p, n), (a, b)) in enumerate(zip(groups, REST, strict=True)):

@@ -19,7 +19,7 @@ def _tuple(position):
 
 def draw_character(pose: Pose, size: tuple[int, int], title: str, *, scene_light=None) -> np.ndarray:
     if title in naiwa3d.TITLES:
-        return naiwa3d.render(size, pose, light=scene_light, carved=title != naiwa3d.TITLE)
+        return naiwa3d.render(size, pose, light=scene_light, carved=title == naiwa3d.sculpt.TITLE, sculta=title == naiwa3d.SCULTA)
     ink, main, light, shade, accent = PALETTES[title]
     canvas = Image.new("RGBA", (size[0] * 2, size[1] * 2))
     draw = ImageDraw.Draw(canvas)
@@ -92,7 +92,7 @@ def draw_character(pose: Pose, size: tuple[int, int], title: str, *, scene_light
 
 def character_sprite(title: str) -> np.ndarray:
     if title in naiwa3d.TITLES:
-        return naiwa3d.render((240, 258), angle=.38, carved=title != naiwa3d.TITLE)
+        return naiwa3d.render((240, 258), angle=.38, carved=title == naiwa3d.sculpt.TITLE, sculta=title == naiwa3d.SCULTA)
     groups = {
         "nose": (120, 47), "left_shoulder": (147, 85), "right_shoulder": (93, 85),
         "left_elbow": (175, 110), "right_elbow": (65, 110),
