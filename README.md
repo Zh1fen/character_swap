@@ -20,7 +20,11 @@
 
 [转台预览](assets/naiwa3d/sculta-turn.mp4) · [闪身步对比，左为旧雕刻版，右为 Sculta](assets/naiwa3d/sculta-step.mp4) · [带骨骼 GLB](assets/naiwa3d/Naiwa-Sculta.glb) · [Sculta-Pipe 源文件](assets/naiwa3d/naiwa.sculta)
 
-模型按参考图重新设计了前倾头部、颈胸过渡、腹部和四肢截面。Sculta 生成 32 个部件，Python 离线融合肩髋曲面、生成顶点色并计算蒙皮权重。工作台直接载入 sculta.npz。GLB 包含顶点色和 11 根骨骼。动作、腹部回弹和细绒光照在工作台实时计算，GLB 未烘焙这些效果。手指跟随手掌，复杂交叉和极端关节角度可能出现穿插。
+![从左到右依次为原图、上一版 Sculta 和新版](assets/naiwa3d/sculta-match.jpg)
+
+上图从左到右依次为原图、上一版 Sculta 和新版。两版使用同一组手动设置的姿态关键点，方便对照眼神、嘴线和腹部轮廓。[闪身步新旧版对比](assets/naiwa3d/sculta-revision.mp4) 使用视频动作驱动，左边是上一版 Sculta，右边是新版。
+
+Sculta 生成角色部件，Python 离线融合肩部曲面，分别封闭躯干和腿部网格，再生成顶点色和蒙皮权重。这样跨步时腹部仍能保留圆弧。工作台直接载入 sculta.npz，根据手腕与躯干的相对位置估计手指弯曲程度。复杂交叉和极端关节角度可能出现穿插。GLB 包含顶点色和 11 根骨骼。动作、腹部回弹和细绒光照在工作台实时计算，GLB 未烘焙这些效果。
 
 如需重建，在项目依赖之外准备 [Sculta 0.4.7](https://github.com/wrong-nebula/sculta/releases/tag/v0.4.7)、SciPy 和 PyMCubes。以下命令从仓库根目录运行。也可以在第一条命令后添加 --cli 并指定 sculta-3d 包的 bin/sculta.mjs 路径，使用 Node.js 版。
 

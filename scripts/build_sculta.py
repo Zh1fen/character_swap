@@ -102,11 +102,11 @@ def paint(m, w):
     p = m.vertices.copy()
     x, y, z = p.T
     front = ramp((z - 0.18) / 0.16)
-    r = np.hypot((abs(x) - 0.166) / 0.087, (y + 0.706) / 0.083)
+    r = np.hypot((abs(x) - 0.174) / 0.089, (y + 0.71) / 0.084)
     z += front * (
         0.013 * np.exp(-(((r - 0.96) / 0.26) ** 2)) - 0.012 * np.exp(-2 * r * r)
     )
-    lip = y + 0.551 + 1.21 * x * x
+    lip = y + 0.551 + 0.67 * x * x
     z += (
         front
         * np.exp(-((x / 0.123) ** 6))
@@ -116,31 +116,37 @@ def paint(m, w):
         )
     )
     tint = (
-        np.exp(-(((abs(x) - 0.187) / 0.113) ** 2) - ((y + 0.559) / 0.103) ** 2) * front
+        np.exp(-(((abs(x) - 0.147) / 0.164) ** 2) - ((y + 0.559) / 0.103) ** 2) * front
     )
-    base = np.tile([1.0, 0.818, 0.269], (len(p), 1))
-    base -= ramp((y + 0.24) / 1.38)[:, None] * [0.019, 0.125, 0.091]
+    base = np.tile([1.0, 0.813, 0.263], (len(p), 1))
+    base -= ramp((y + 0.24) / 1.38)[:, None] * [0.018, 0.136, 0.095]
     base -= (
         np.exp(-(((y + 0.434) / 0.116) ** 2))[:, None]
         * front[:, None]
-        * [0.004, 0.072, 0.024]
+        * [0.015, 0.089, 0.031]
     )
-    base -= tint[:, None] * [0.0, 0.12, 0.067]
-    base += np.exp(-(((y + 0.865) / 0.236) ** 2))[:, None] * [0, 0.063, 0.041]
+    base -= tint[:, None] * [0.024, 0.075, 0.041]
+    base += np.exp(-(((y + 0.865) / 0.236) ** 2))[:, None] * [0, 0.05, 0.063]
     # 原图腹斑上窄下宽，边缘向奶黄色渐变。
-    bib = 1 - (x / (0.626 + 0.148 * (y - 0.4))) ** 2 - ((y - 0.393) / 0.461) ** 2
-    patch = ramp(0.5 + bib * (14 - 9 * ramp(y))) * front * ramp((w[:, 0] - 0.38) * 2.8)
-    base += patch[:, None] * ([1.0, 0.902, 0.729] - base)
+    bib = 1 - (x / (0.678 + 0.159 * (y - 0.4))) ** 2 - ((y - 0.414) / 0.478) ** 2
+    patch = (
+        ramp(0.5 + bib * (19 - 17.5 * ramp((y - 0.155) / 0.62)))
+        * front
+        * ramp((w[:, 0] - 0.38) * 2.8)
+    )
+    # 将腹斑限定在身前的曲面，避免大幅抬臂时向腋窝延伸。
+    patch *= ramp((z - 0.36) / 0.14)
+    base += patch[:, None] * ([0.989, 0.881, 0.699] - base)
     fingers = ramp(
         ((abs(x) - 0.967) * 0.54 + (y - 0.508) * 0.68 + (z - 0.453) * 0.48 + 0.106)
         / 0.184
     ) * (w[:, 2] + w[:, 7])
     dark = np.maximum(fingers, ramp((y - 1.56) / 0.134))
-    base += dark[:, None] * ([0.432, 0.316, 0.177] - base)
+    base += dark[:, None] * ([0.435, 0.318, 0.165] - base)
     # 末端脚趾朝外，脚底共面。
     foot = ramp((y - 1.593) / 0.11)
-    x += np.sign(x) * 0.31 * foot * z
-    z += 0.164 * foot * z
+    x += np.sign(x) * 0.45 * foot * z
+    z += 0.27 * foot * z
     y[:] = np.minimum(y, 1.784)
     m.vertices = p
     return base
@@ -155,7 +161,13 @@ def generate(source, dest):
         for k in list(parts)
         if k.startswith(("eye", "pupil", "spark", "smile"))
     }
+    # 腹部自由盖在腿根上。分开重建两个封闭表面，大跨步不会把肚子横向抻平。
+    lower = {k: parts.pop(k) for k in list(parts) if k.startswith(("leg", "foot"))}
     mesh, samples = fuse(parts)
+    legs, leg_samples = fuse(lower)
+    leg_w = rig(legs, leg_samples)
+    leg_c = paint(legs, leg_w)
+    leg_c *= 1 - 0.20 * ramp((1.32 - legs.vertices[:, 1]) / 0.39)[:, None]
     weights = rig(mesh, samples)
     # 恢复 Sculta 原始细分头型，减少体素采样对脸颊高光的影响。
     from scipy.interpolate import CubicSpline
@@ -189,16 +201,17 @@ def generate(source, dest):
     )
     mesh.vertices = pts
     color = paint(mesh, weights)
-    colors = [color]
-    meshes = [mesh]
+    colors = [color, leg_c]
+    meshes = [mesh, legs]
+    weights = np.vstack((weights, leg_w))
     for name, obj in toes.items():
         v = obj.vertices.copy()
-        v[:, 0] += np.sign(v[:, 0]) * 0.31 * v[:, 2]
-        v[:, 2] *= 1.18
+        v[:, 0] += np.sign(v[:, 0]) * 0.45 * v[:, 2]
+        v[:, 2] *= 1.27
         v[:, 1] = np.minimum(v[:, 1], 1.784)
         obj.vertices = v
         meshes.append(obj)
-        colors.append(np.tile([0.425, 0.312, 0.173], (len(v), 1)))
+        colors.append(np.tile([0.382, 0.262, 0.131], (len(v), 1)))
         weights = np.vstack(
             (weights, np.tile(np.eye(11)[5 if "L" in name else 10], (len(v), 1)))
         )
@@ -206,21 +219,34 @@ def generate(source, dest):
         obj.merge_vertices()
         obj.fix_normals()
         meshes.append(obj)
-        colors.append(np.tile([0.432, 0.316, 0.177], (len(obj.vertices), 1)))
+        colors.append(np.tile([0.435, 0.318, 0.165], (len(obj.vertices), 1)))
         bone = 2 if "L" in name else 7
         weights = np.vstack(
             (weights, np.tile(np.eye(11)[bone], (len(obj.vertices), 1)))
         )
     for name, obj in face.items():
         obj.merge_vertices(merge_norm=True)
+        if name.startswith(("eye", "pupil", "spark")):
+            # 眼球沿脸颊弧面向外转，远侧虹膜在斜视角自然变窄。
+            sign = 1 if name.endswith("L") else -1
+            a = 0.39 * sign
+            rotation = np.array(
+                [[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]]
+            )
+            center = np.array([0.174 * sign, -0.71, 0.437])
+            points = obj.vertices - center
+            if name.startswith(("pupil", "spark")):
+                points[:, 0] -= 0.012 * sign
+                points[:, 1] -= 0.005
+            obj.vertices = points @ rotation.T + center + [sign * 0.003, 0, -0.002]
         x, y, z = obj.vertices.T
         if name.startswith("eye"):
             glow = ramp((y + 0.795) / 0.172)
             shade = ramp((z - 0.434) / 0.052)
             c = (
-                np.tile([0.215, 0.403, 0.137], (len(x), 1))
-                + glow[:, None] * [0.325, 0.311, 0.126]
-                + shade[:, None] * [0.043, 0.028, 0.021]
+                np.tile([0.39, 0.596, 0.265], (len(x), 1))
+                + glow[:, None] * [0.161, 0.175, 0.083]
+                + shade[:, None] * [-0.067, -0.085, 0.031]
             )
         else:
             rgb = (
@@ -228,7 +254,7 @@ def generate(source, dest):
                 if name.startswith("pupil")
                 else [0.255, 0.098, 0.033]
                 if name == "smile"
-                else [1.0, 1.0, 0.97]
+                else [0.392, 0.48, 0.381]
             )
             c = np.tile(rgb, (len(x), 1))
         colors.append(c)

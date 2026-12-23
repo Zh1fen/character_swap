@@ -269,7 +269,16 @@ def _pose_mesh(pose, carved=False, angle=0.0, *, sculta=False):
             if sculta:
                 # 胸廓与上臂已经共用皮肤，肩根只承担部分向前位移。
                 rest_depth = (rot @ [sign * 0.415, -0.019, 0])[2]
-                shoulder[2] = 0.68 * rest_depth + 0.32 * shoulder[2]
+                shoulder[2] = 0.59 * rest_depth + 0.41 * shoulder[2]
+                if not pose.back_facing:
+                    far = np.clip(-rest_depth * 3.4, 0.0, 1.0)
+                    shoulder[:2] += axis[:2, 1] * (0.055 * far)
+                    # 手贴腹时肘部稍向外，避免前臂嵌进腹斑。
+                    near = np.clip(
+                        (0.82 - abs(wrist[:2] @ axis[:2, 0])) / 0.48, 0.0, 1.0
+                    )
+                    wrist[2] += near * max(0.0, 0.99 - wrist[2])
+                    elbow[2] += near * max(0.0, 0.81 - elbow[2])
             if pose.has_legs:
                 knee = target("knee", hip[2] + 0.18)
                 ankle = target("ankle", hip[2] + 0.02)
@@ -284,6 +293,11 @@ def _pose_mesh(pose, carved=False, angle=0.0, *, sculta=False):
                 knee[:2] += 0.075 * sign * axis[:2, 0] * np.cos(angle)
                 # 支撑脚保持水平，减弱躯干转动对脚尖的牵引。
                 foot_angle = angle - 0.53 * np.sin(angle) + sign * 0.73
+                if sculta:
+                    # 髋部后收，屈膝时由腹部覆盖大腿上沿。
+                    hip[2] -= 0.105
+                    knee[2] -= 0.08 * (1 - lift)
+                    foot_angle = angle * 0.47 + sign * 0.916
                 foot_rot = (
                     yaw(foot_angle) if contact is not None else axis @ yaw(foot_angle)
                 )
@@ -380,7 +394,51 @@ def _pose_mesh(pose, carved=False, angle=0.0, *, sculta=False):
         deform(mesh.parts[0][0], axis, pose.spring)
         for leg in legs:
             deform(leg, axis, pose.spring, leg_columns=mesh.tube_columns)
-    shade_torso(mesh, occluders)
+    if sculta and targets:
+        # 将手臂在腹部投下的软影限制在躯干上，避免手给自己上色。
+        skin = mesh.parts[0][0]
+        torso_ids = sculpt.skin(True)[2][0][0]
+        torso = skin[torso_ids]
+        shadow = np.zeros(len(torso))
+        for start, end, radius in occluders:
+            delta = end - start
+            rel = torso[:, :3] - start
+            u = np.clip((rel * delta).sum(1) / max(delta @ delta, 1e-8), 0, 1)
+            distance = rel - u[:, None] * delta
+            gap = -distance[:, 2]
+            d = np.linalg.norm(distance[:, :2] - [0.036, 0.072], axis=1)
+            alpha = (
+                np.exp(-((d / (radius + 0.067)) ** 2) * 1.33)
+                * np.clip(gap / 0.14, 0, 1)
+                * np.clip((1.03 - gap) / 0.49, 0, 1)
+            )
+            shadow = np.maximum(shadow, alpha)
+        # 阴影向指尖延伸，补足手掌贴近腹部的位置。
+        for j in (1, 6):
+            a, b = targets[j]
+            palm = b + 0.085 * unit(b - a)
+            delta = torso[:, :3] - palm
+            d = np.linalg.norm(delta[:, :2] - [0.018, 0.055], axis=1)
+            shadow = np.maximum(
+                shadow,
+                np.exp(-((d / 0.157) ** 2))
+                * np.clip(-delta[:, 2] / 0.15, 0, 1)
+                * np.clip((0.73 + delta[:, 2]) / 0.37, 0, 1),
+            )
+        # 腋下和腿根遮蔽取决于关节与躯干的实际距离。
+        for j in (0, 5):
+            a, b = targets[j]
+            mid = 0.26 * a + 0.74 * b
+            delta = torso[:, :3] - mid
+            shadow = np.maximum(
+                shadow,
+                np.exp(-np.sum((delta / [0.196, 0.216, 0.31]) ** 2, axis=1))
+                * 0.79
+                * np.clip(-delta[:, 2] / 0.10, 0, 1),
+            )
+        skin[torso_ids, 6:9] *= 1 - shadow[:, None] * [0.39, 0.48, 0.51]
+    else:
+        shade_torso(mesh, occluders)
     v, f = mesh.arrays()
     return v, f, origin, scale, rot
 
@@ -458,8 +516,10 @@ void main(){
     c+=vec3(.10)*gloss*(1.-skin);
     if(velvet){
         // 细绒的明暗随表面法线变化；保留虹膜和瞳孔的镜面反光。
-        float nap=.034*noise3(rest*6.)+.027*noise3(rest*21.)+detail*.042*noise3(rest*112.);
-        float bounce=pow(1.-clamp(N.z,0.,1.),3.)*.078;
+        float nap=.019*noise3(rest*6.)+.015*noise3(rest*21.)+detail*.016*noise3(rest*112.);
+        float bounce=pow(1.-clamp(N.z,0.,1.),3.)*.044;
+        vec3 warm=base*(vec3(.701,.611,.487)+diffuse*vec3(.27,.365,.507));
+        c=mix(c,warm,skin*.83);
         c+=skin*(vec3(nap)+vec3(1.,.79,.44)*bounce
                  +vec3(.004,.01,.021)*smoothstep(.28,.90,diffuse));
         c+=vec3(.16,.185,.14)*gloss*max(0.,base.g-base.r);

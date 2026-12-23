@@ -77,7 +77,7 @@ def align(a, b):
     )
 
 
-def wrist_points(p, n, rest, target, anchor, transformed, normals):
+def wrist_points(p, n, rest, target, anchor, transformed, normals, *, natural=False):
     # 腕后保留掌长，手掌的横轴取前臂与视线的叉积。
     def frame(vec):
         forward = vec / np.linalg.norm(vec)
@@ -91,6 +91,20 @@ def wrist_points(p, n, rest, target, anchor, transformed, normals):
     t = np.clip((local[:, 0] + 0.087) / 0.145, 0, 1)[:, None]
     t = t * t * (3 - 2 * t) * min(1.0, np.linalg.norm(target[:2]) / 0.16)
     orientation = frame(target)
+    if natural:
+        # 腕部靠近腹部时屈指。抬臂时掌面朝外，减小深度估计带来的缩短。
+        reach = np.linalg.norm((anchor + target)[:2])
+        curl = np.clip((0.85 - reach) / 0.48, 0, 1)
+        curl = curl * curl * (3 - 2 * curl)
+        tilt = target.copy()
+        tilt[2] *= 0.3
+        tilt[1] -= 0.115 * np.clip(-target[1] * 5, 0, 1) + 0.084 * curl
+        orientation = frame(tilt)
+        along = np.maximum(local[:, 0] - 0.085, 0.0)
+        phi = np.minimum(along * 8.7, 1.62) * curl
+        local[:, 0] -= along * (1 - np.sinc(phi / np.pi))
+        local[:, 2] -= along * np.sin(phi * 0.43)
+        local[:, 1] *= 1 - 0.08 * curl
     transformed += t * (anchor + target + local @ orientation - transformed)
     normals += t * (n @ frame(rest).T @ orientation - normals)
 
@@ -109,7 +123,9 @@ def pose_skin(rot, targets, axis, spring, *, sculta=False):
         transformed = p @ mat.astype("f").T + anchor.astype("f")
         normals = n @ np.linalg.inv(mat).astype("f")
         if targets and i in (2, 7):
-            wrist_points(p, n, b - a, end - anchor, anchor, transformed, normals)
+            wrist_points(
+                p, n, b - a, end - anchor, anchor, transformed, normals, natural=sculta
+            )
         vertices[ids, :3] += weight * transformed
         vertices[ids, 3:6] += weight * normals
     vertices[:, 3:6] /= np.maximum(
